@@ -6,7 +6,7 @@ import {
 import {
     FiHome, FiBox, FiMessageSquare, FiMenu, FiX, FiLogOut,
     FiGlobe, FiArrowLeft, FiFileText, FiLock, FiSettings, FiLayers, FiBriefcase,
-    FiChevronDown, FiChevronRight, FiClock
+    FiChevronDown, FiChevronRight, FiClock, FiCalendar
 } from 'react-icons/fi';
 import { FaBuilding, FaUserTie } from 'react-icons/fa';
 import { Link as RouterLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
@@ -117,6 +117,11 @@ const SidebarContent = ({ onClose, user, logout, navigate, ...rest }) => {
                 {(!user?.permissions || user?.permissions?.companyMaster?.read !== false || user?.isSuperAdmin) && (
                     <NavItem icon={FaBuilding} path="/admin/our-company" onClose={onClose}>
                         Our Company
+                    </NavItem>
+                )}
+                {(!user?.permissions || user?.permissions?.dailySchedule?.read !== false || user?.isSuperAdmin) && (
+                    <NavItem icon={FiCalendar} path="/admin/daily-schedule" onClose={onClose}>
+                        Daily Schedule
                     </NavItem>
                 )}
             </Box>

@@ -2,13 +2,61 @@ import React, { useState, useEffect } from 'react';
 import {
     Box, Flex, Text, Button, Heading, SimpleGrid, Badge,
     useToast, Spinner, Icon, Alert, AlertIcon, VStack, Center, Image,
-    FormControl, FormLabel, Input, Divider, IconButton,
+    FormControl, FormLabel, Input, Divider, IconButton, Switch, HStack,
     AlertDialog, AlertDialogBody, AlertDialogFooter, AlertDialogHeader, AlertDialogContent, AlertDialogOverlay, useDisclosure
 } from '@chakra-ui/react';
-import { FiSmartphone, FiCheckCircle, FiXCircle, FiLoader, FiRefreshCw, FiInfo, FiMapPin, FiSave, FiTrash2 } from 'react-icons/fi';
+import { FiSmartphone, FiCheckCircle, FiXCircle, FiLoader, FiRefreshCw, FiInfo, FiMapPin, FiSave, FiTrash2, FiZap, FiSend, FiShield, FiClock, FiCalendar, FiDollarSign, FiUsers, FiRepeat } from 'react-icons/fi';
 import QRCode from 'react-qr-code';
 import api from '../../api/axios';
 import { useAuth } from '../../context/AuthContext';
+
+const AUTO_WA_MODULES = [
+    {
+        key: 'followUpCron',
+        title: 'Follow-Up & Bulk Overdue Reminders',
+        trigger: 'Daily Cron · 11:02 AM & 12:00 PM IST',
+        recipient: 'Admins (Enquiries Read Access)',
+        description: 'Sends daily Quotation, WhatsApp Log & Payment Reminder follow-ups and >=10 overdue enquiry alerts.',
+        icon: FiClock,
+        color: 'orange'
+    },
+    {
+        key: 'scheduleMaster',
+        title: 'Work Schedule Assignments & Cancellations',
+        trigger: 'Auto on Schedule Create / Update',
+        recipient: 'Operatives & Helpers',
+        description: 'Sends Work Assignment details on create/edit and cancellation alerts when staff are changed.',
+        icon: FiCalendar,
+        color: 'blue'
+    },
+    {
+        key: 'employeeExpense',
+        title: 'Daily Expense Statements',
+        trigger: 'Auto on Admin / Employee Expense Submit',
+        recipient: 'Employee WhatsApp Number',
+        description: 'Sends formatted expense breakdown, total spent, and remaining balance to the employee.',
+        icon: FiDollarSign,
+        color: 'teal'
+    },
+    {
+        key: 'employeeMaster',
+        title: 'Employee Onboarding & Status Alerts',
+        trigger: 'Auto on Create / Update / Deactivate',
+        recipient: 'Employee WhatsApp Number',
+        description: 'Sends bank & profile verification messages on registration/update and alerts on deactivation.',
+        icon: FiUsers,
+        color: 'purple'
+    },
+    {
+        key: 'employeeTransfer',
+        title: 'Money Transfer Notifications',
+        trigger: 'Auto on Single / Bulk Transfer',
+        recipient: 'Receiver (Taker) Phone',
+        description: 'Sends instant payment received confirmation when transferring balance to employees/accounts.',
+        icon: FiRepeat,
+        color: 'green'
+    }
+];
 
 const AdminWhatsappSettings = () => {
     const { user } = useAuth();
@@ -28,6 +76,18 @@ const AdminWhatsappSettings = () => {
     const [adminsList, setAdminsList] = useState([]);
     const [adminsStatus, setAdminsStatus] = useState({});
     const [loadingAdminAction, setLoadingAdminAction] = useState({});
+
+    // Automatic WhatsApp notification toggle states
+    const [autoSettings, setAutoSettings] = useState({
+        masterEnabled: true,
+        followUpCron: true,
+        scheduleMaster: true,
+        employeeExpense: true,
+        employeeMaster: true,
+        employeeTransfer: true
+    });
+    const [loadingAutoSettings, setLoadingAutoSettings] = useState(true);
+    const [savingAutoKey, setSavingAutoKey] = useState(null);
 
     // Geofencing boundary states (only for super admin)
     const [locationsList, setLocationsList] = useState([]);
@@ -181,6 +241,59 @@ const AdminWhatsappSettings = () => {
         );
     };
 
+    // Fetch automatic WhatsApp settings
+    useEffect(() => {
+        const fetchAutoSettings = async () => {
+            try {
+                const res = await api.get('/whatsapp/auto-settings');
+                if (res.data?.settings) {
+                    setAutoSettings(res.data.settings);
+                }
+            } catch (err) {
+                console.error('Error fetching auto WhatsApp settings:', err);
+            } finally {
+                setLoadingAutoSettings(false);
+            }
+        };
+        fetchAutoSettings();
+    }, []);
+
+    const handleToggleAutoSetting = async (key, label) => {
+        if (!user?.isAdmin && !user?.isSuperAdmin) return;
+        const prevSettings = { ...autoSettings };
+        const nextVal = !prevSettings[key];
+        const nextSettings = { ...prevSettings, [key]: nextVal };
+
+        setAutoSettings(nextSettings);
+        setSavingAutoKey(key);
+        try {
+            const res = await api.put('/whatsapp/auto-settings', { [key]: nextVal });
+            if (res.data?.settings) {
+                setAutoSettings(res.data.settings);
+            }
+            toast({
+                title: nextVal ? `${label} Enabled` : `${label} Paused`,
+                description: key === 'masterEnabled'
+                    ? (nextVal ? 'Enabled modules will now send automatic WhatsApp messages.' : 'All automatic WhatsApp messages are now paused.')
+                    : (nextVal ? 'Automatic WhatsApp notifications turned ON for this module.' : 'Automatic WhatsApp notifications turned OFF for this module.'),
+                status: nextVal ? 'success' : 'info',
+                duration: 2500,
+                isClosable: true
+            });
+        } catch (err) {
+            setAutoSettings(prevSettings);
+            toast({
+                title: 'Update Failed',
+                description: err.response?.data?.error || err.message,
+                status: 'error',
+                duration: 3500,
+                isClosable: true
+            });
+        } finally {
+            setSavingAutoKey(null);
+        }
+    };
+
     // Fetch list of all administrators (only for super admin)
     useEffect(() => {
         if (user?.isSuperAdmin) {
@@ -264,6 +377,17 @@ const AdminWhatsappSettings = () => {
                     }
                 } catch (err) {
                     console.error("Error parsing SSE whatsapp-status event:", err);
+                }
+            });
+
+            eventSource.addEventListener('auto-whatsapp-settings-changed', (e) => {
+                try {
+                    const data = JSON.parse(e.data);
+                    if (data?.settings) {
+                        setAutoSettings(data.settings);
+                    }
+                } catch (err) {
+                    console.error("Error parsing SSE auto-whatsapp-settings event:", err);
                 }
             });
             
@@ -496,6 +620,179 @@ const AdminWhatsappSettings = () => {
                     </Text>
                 </Box>
             </Alert>
+
+            {/* Automatic WhatsApp Control Panel */}
+            {(() => {
+                const isMasterOn = Boolean(autoSettings.masterEnabled);
+                const activeModuleCount = AUTO_WA_MODULES.filter(m => Boolean(autoSettings[m.key])).length;
+                const statusBadge = !isMasterOn
+                    ? { colorScheme: 'red', label: 'PAUSED · ALL AUTO OFF' }
+                    : activeModuleCount === AUTO_WA_MODULES.length
+                        ? { colorScheme: 'green', label: `ACTIVE · ${activeModuleCount}/${AUTO_WA_MODULES.length} ON` }
+                        : activeModuleCount === 0
+                            ? { colorScheme: 'orange', label: `PAUSED · 0/${AUTO_WA_MODULES.length} ON` }
+                            : { colorScheme: 'blue', label: `PARTIAL · ${activeModuleCount}/${AUTO_WA_MODULES.length} ON` };
+                const canToggle = Boolean(user?.isAdmin || user?.isSuperAdmin);
+
+                return (
+                    <Box
+                        bg="white"
+                        p={6}
+                        mb={6}
+                        borderRadius="2xl"
+                        boxShadow="sm"
+                        border="1px"
+                        borderColor={isMasterOn ? 'green.200' : 'red.200'}
+                    >
+                        <Flex
+                            justify="space-between"
+                            align={{ base: 'flex-start', md: 'center' }}
+                            direction={{ base: 'column', md: 'row' }}
+                            gap={4}
+                            pb={5}
+                            borderBottom="1px"
+                            borderColor="gray.100"
+                        >
+                            <VStack align="start" spacing={1}>
+                                <HStack spacing={2.5} flexWrap="wrap">
+                                    <Flex w={8} h={8} borderRadius="lg" bg={isMasterOn ? 'green.50' : 'red.50'} align="center" justify="center">
+                                        <Icon as={FiZap} color={isMasterOn ? 'green.500' : 'red.500'} boxSize={4} />
+                                    </Flex>
+                                    <Heading size="md" color="gray.800" fontWeight="800">
+                                        Automatic WhatsApp Messages
+                                    </Heading>
+                                    <Badge colorScheme={statusBadge.colorScheme} variant="solid" borderRadius="full" px={3} py={0.5} fontSize="11px">
+                                        {statusBadge.label}
+                                    </Badge>
+                                </HStack>
+                                <Text fontSize="xs" color="gray.500">
+                                    Master control for all system-triggered automatic WhatsApp alerts. Turning this OFF pauses automatic background & on-save WhatsApp messages without affecting manual Send buttons or Login OTPs.
+                                </Text>
+                            </VStack>
+
+                            <HStack
+                                spacing={3}
+                                px={4}
+                                py={2.5}
+                                borderRadius="xl"
+                                bg={isMasterOn ? 'green.50' : 'gray.100'}
+                                border="1px solid"
+                                borderColor={isMasterOn ? 'green.200' : 'gray.200'}
+                                flexShrink={0}
+                            >
+                                <Text fontSize="sm" fontWeight="700" color={isMasterOn ? 'green.700' : 'gray.600'}>
+                                    {isMasterOn ? 'Auto-Send ON' : 'Auto-Send OFF'}
+                                </Text>
+                                {loadingAutoSettings ? (
+                                    <Spinner size="sm" color="green.500" />
+                                ) : (
+                                    <Switch
+                                        size="lg"
+                                        colorScheme="green"
+                                        isChecked={isMasterOn}
+                                        isDisabled={!canToggle || savingAutoKey === 'masterEnabled'}
+                                        onChange={() => handleToggleAutoSetting('masterEnabled', 'Master Auto WhatsApp')}
+                                    />
+                                )}
+                            </HStack>
+                        </Flex>
+
+                        <SimpleGrid columns={{ base: 1, md: 2, xl: 3 }} spacing={4} mt={5} opacity={isMasterOn ? 1 : 0.65} transition="opacity 0.2s">
+                            {AUTO_WA_MODULES.map((mod) => {
+                                const modEnabled = Boolean(autoSettings[mod.key]);
+                                const effectiveOn = isMasterOn && modEnabled;
+                                return (
+                                    <Box
+                                        key={mod.key}
+                                        p={4}
+                                        borderRadius="xl"
+                                        border="1px solid"
+                                        borderColor={effectiveOn ? `${mod.color}.200` : 'gray.200'}
+                                        bg={effectiveOn ? `${mod.color}.50` : 'gray.50'}
+                                        display="flex"
+                                        flexDirection="column"
+                                        justifyContent="space-between"
+                                        gap={3}
+                                    >
+                                        <Box>
+                                            <Flex justify="space-between" align="start" gap={2} mb={2}>
+                                                <HStack spacing={2} align="start">
+                                                    <Flex
+                                                        w={7}
+                                                        h={7}
+                                                        borderRadius="lg"
+                                                        bg="white"
+                                                        border="1px solid"
+                                                        borderColor="gray.200"
+                                                        align="center"
+                                                        justify="center"
+                                                        flexShrink={0}
+                                                    >
+                                                        <Icon as={mod.icon} color={`${mod.color}.500`} boxSize={3.5} />
+                                                    </Flex>
+                                                    <Box>
+                                                        <Text fontSize="sm" fontWeight="700" color="gray.800" lineHeight="short">
+                                                            {mod.title}
+                                                        </Text>
+                                                        <Text fontSize="11px" fontWeight="600" color={`${mod.color}.600`} mt={0.5}>
+                                                            {mod.trigger}
+                                                        </Text>
+                                                    </Box>
+                                                </HStack>
+                                                <Switch
+                                                    size="md"
+                                                    colorScheme="green"
+                                                    isChecked={effectiveOn}
+                                                    isDisabled={!canToggle || !isMasterOn || loadingAutoSettings || savingAutoKey === mod.key}
+                                                    onChange={() => handleToggleAutoSetting(mod.key, mod.title)}
+                                                />
+                                            </Flex>
+                                            <Text fontSize="xs" color="gray.600" lineHeight="tall">
+                                                {mod.description}
+                                            </Text>
+                                        </Box>
+
+                                        <Flex justify="space-between" align="center" pt={2} borderTop="1px solid" borderColor="blackAlpha.100">
+                                            <Text fontSize="11px" color="gray.500" fontWeight="600">
+                                                To: {mod.recipient}
+                                            </Text>
+                                            <Badge colorScheme={effectiveOn ? 'green' : 'gray'} variant="subtle" fontSize="10px" borderRadius="full" px={2}>
+                                                {!isMasterOn ? 'Master OFF' : modEnabled ? 'Auto Active' : 'Disabled'}
+                                            </Badge>
+                                        </Flex>
+                                    </Box>
+                                );
+                            })}
+                        </SimpleGrid>
+
+                        <SimpleGrid columns={{ base: 1, lg: 2 }} spacing={4} mt={5} pt={4} borderTop="1px" borderColor="gray.100">
+                            <Flex p={3.5} borderRadius="xl" bg="blue.50" border="1px solid" borderColor="blue.100" align="start" gap={3}>
+                                <Icon as={FiShield} color="blue.500" boxSize={4} mt={0.5} flexShrink={0} />
+                                <Box>
+                                    <Text fontSize="xs" fontWeight="700" color="blue.800">
+                                        Security & Login OTPs (Always Active)
+                                    </Text>
+                                    <Text fontSize="11px" color="blue.700" mt={0.5}>
+                                        Client Login OTP, Admin Login OTP, Admin Mobile Verification OTP, and Employee Login OTP always remain active so users never get locked out.
+                                    </Text>
+                                </Box>
+                            </Flex>
+
+                            <Flex p={3.5} borderRadius="xl" bg="purple.50" border="1px solid" borderColor="purple.100" align="start" gap={3}>
+                                <Icon as={FiSend} color="purple.500" boxSize={4} mt={0.5} flexShrink={0} />
+                                <Box>
+                                    <Text fontSize="xs" fontWeight="700" color="purple.800">
+                                        Manual WhatsApp Channels (On-Demand Button Clicks)
+                                    </Text>
+                                    <Text fontSize="11px" color="purple.700" mt={0.5}>
+                                        Outbound Quotations, Single & Bulk Products Share, Invoice Payment Reminders, Company Docs Widget/Master, and Catalog Share are always manual and remain enabled.
+                                    </Text>
+                                </Box>
+                            </Flex>
+                        </SimpleGrid>
+                    </Box>
+                );
+            })()}
 
             <SimpleGrid columns={{ base: 1, lg: 2 }} spacing={6}>
                 {/* System Default WhatsApp */}

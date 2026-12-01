@@ -20,6 +20,7 @@ import EmployeeExpensesModule from "./pages/EmployeeExpensesModule";
 import AdminWhatsappSettings from "./pages/admin/AdminWhatsappSettings";
 import AdminLoginReport from "./pages/admin/AdminLoginReport";
 import CompanyMaster from "./pages/admin/CompanyMaster";
+import DailySchedule from "./pages/admin/DailySchedule";
 import EmployeeMaster from "./pages/admin/EmployeeMaster";
 import UniqueLabInstrumentsPage from "./pages/UniqueLabInstrumentsPage";
 import Login from "./pages/Login";
@@ -45,6 +46,7 @@ function App() {
           <Route path="dashboard" element={<AdminDashboard />} />
           <Route path="employee-master" element={<EmployeeMaster />} />
           <Route path="our-company" element={<CompanyMaster />} />
+          <Route path="daily-schedule" element={<DailySchedule />} />
           <Route path="company-master" element={<CompanyMaster />} />
           <Route path="unique-lab-instruments" element={<Navigate to="/unique-lab-instruments" replace />} />
           <Route path="unique-lab-instrument" element={<Navigate to="/unique-lab-instruments" replace />} />

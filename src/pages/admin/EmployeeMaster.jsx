@@ -22,6 +22,7 @@ import { useAuth } from '../../context/AuthContext';
 import { hasPermission } from '../../utils/permissions';
 import AdminLoginReportView from '../../components/admin/AdminLoginReportView';
 import ModulePermissionBar from '../../components/admin/ModulePermissionBar';
+import JoiningLetterModal from '../../components/admin/JoiningLetterModal';
 
 export const getFileUrl = (docOrPath) => {
     if (!docOrPath) return '';
@@ -187,6 +188,8 @@ const EmployeeMaster = ({ isInsideServices = false }) => {
         companyItemDocs: []
     });
     const [companyList, setCompanyList] = useState([]);
+    const [companiesData, setCompaniesData] = useState([]);
+    const [joiningLetterTarget, setJoiningLetterTarget] = useState(null);
     const [branchList, setBranchList] = useState([
         'Head Office', 'Ahmedabad', 'Surat', 'Vadodara', 'Rajkot', 'Gandhinagar', 'Mumbai', 'Site Office'
     ]);
@@ -522,8 +525,9 @@ const EmployeeMaster = ({ isInsideServices = false }) => {
         if (!file || !viewEmployee?._id) return;
         setIsUploadingJoiningLetter(true);
         const data = new FormData();
-        data.append('joiningLetter', file);
+        // Append empId BEFORE file so Multer diskStorage resolves the employee folder
         data.append('empId', viewEmployee.empId || '');
+        data.append('joiningLetter', file);
         try {
             const res = await api.post(`/employee-master/${viewEmployee._id}/joining-letter`, data);
             if (res.data.success) {
@@ -662,6 +666,7 @@ const EmployeeMaster = ({ isInsideServices = false }) => {
         try {
             const res = await api.get('/company-master');
             if (res.data?.success && Array.isArray(res.data.data)) {
+                setCompaniesData(res.data.data);
                 const names = res.data.data.map(c => c.companyName).filter(Boolean);
                 setCompanyList(prev => Array.from(new Set([...prev, ...names])));
             }
@@ -2841,15 +2846,9 @@ const EmployeeMaster = ({ isInsideServices = false }) => {
                 </HStack>
             </Flex>
 
-            {/* Resume, Joining Letter and Salary Slip / Bank Statement Uploader */}
-            <SimpleGrid columns={{ base: 1, md: 3 }} spacing={3} mb={4} p={3.5} bg="gray.50" borderRadius="lg" border="1px solid" borderColor="gray.200" alignItems="flex-start">
+            {/* Resume and Salary Slip / Bank Statement Uploader */}
+            <SimpleGrid columns={{ base: 1, md: 2 }} spacing={3} mb={4} p={3.5} bg="gray.50" borderRadius="lg" border="1px solid" borderColor="gray.200" alignItems="flex-start">
                 <ResumeUploadBlock />
-                <FileUploadInput
-                    label="Joining Letter (PDF)"
-                    field="joiningLetter"
-                    accept=".pdf,.png,.jpg,.jpeg"
-                    isRequired={false}
-                />
                 <MultiDocUploader
                     label="Salary Slips &amp; Bank Statements"
                     field="salarySlips"
@@ -3537,6 +3536,22 @@ const EmployeeMaster = ({ isInsideServices = false }) => {
                                                                         >
                                                                             Edit
                                                                         </Button>
+                                                                        <Tooltip label="Generate Joining Letter">
+                                                                            <IconButton
+                                                                                size="xs"
+                                                                                colorScheme="purple"
+                                                                                variant="solid"
+                                                                                borderRadius="lg"
+                                                                                icon={<Icon as={FaFilePdf} />}
+                                                                                onClick={(e) => {
+                                                                                    e.stopPropagation();
+                                                                                    setJoiningLetterTarget(emp);
+                                                                                }}
+                                                                                aria-label="Generate Joining Letter"
+                                                                                h="30px"
+                                                                                w="30px"
+                                                                            />
+                                                                        </Tooltip>
                                                                         <IconButton
                                                                             size="xs"
                                                                             colorScheme="red"
@@ -3656,6 +3671,20 @@ const EmployeeMaster = ({ isInsideServices = false }) => {
                                                                                             handleSelectEmployee({ target: { value: emp._id } });
                                                                                         }} 
                                                                                     />
+                                                                                    <Tooltip label="Generate Joining Letter">
+                                                                                        <IconButton
+                                                                                            aria-label="Generate Joining Letter"
+                                                                                            size="xs"
+                                                                                            colorScheme="purple"
+                                                                                            variant="solid"
+                                                                                            borderRadius="lg"
+                                                                                            icon={<Icon as={FaFilePdf} />}
+                                                                                            onClick={(e) => {
+                                                                                                e.stopPropagation();
+                                                                                                setJoiningLetterTarget(emp);
+                                                                                            }}
+                                                                                        />
+                                                                                    </Tooltip>
                                                                                     <IconButton 
                                                                                         aria-label="Delete" 
                                                                                         size="xs" 
@@ -5081,35 +5110,6 @@ const EmployeeMaster = ({ isInsideServices = false }) => {
                                                                             >
                                                                                 View Joining Letter
                                                                             </Button>
-                                                                            <HStack spacing={1.5}>
-                                                                                <Button
-                                                                                    as="a"
-                                                                                    href={getFileUrl(viewEmployee.joiningLetter)}
-                                                                                    download="joining_letter"
-                                                                                    target="_blank"
-                                                                                    rel="noopener noreferrer"
-                                                                                    size="xs"
-                                                                                    h="26px"
-                                                                                    colorScheme="gray"
-                                                                                    variant="outline"
-                                                                                    borderRadius="md"
-                                                                                    leftIcon={<Icon as={FaDownload} fontSize="10px" />}
-                                                                                    flex={1}
-                                                                                >
-                                                                                    Save PDF
-                                                                                </Button>
-                                                                                <Button
-                                                                                    size="xs"
-                                                                                    h="26px"
-                                                                                    colorScheme="gray"
-                                                                                    variant="ghost"
-                                                                                    borderRadius="md"
-                                                                                    isLoading={isUploadingJoiningLetter}
-                                                                                    onClick={() => joiningLetterInputRef.current?.click()}
-                                                                                >
-                                                                                    Replace
-                                                                                </Button>
-                                                                            </HStack>
                                                                         </VStack>
                                                                     ) : (
                                                                         <VStack align="stretch" spacing={2}>
@@ -5125,12 +5125,11 @@ const EmployeeMaster = ({ isInsideServices = false }) => {
                                                                                 variant="solid"
                                                                                 borderRadius="md"
                                                                                 fontWeight="700"
-                                                                                leftIcon={<Icon as={FaCloudUploadAlt} fontSize="12px" />}
-                                                                                isLoading={isUploadingJoiningLetter}
-                                                                                onClick={() => joiningLetterInputRef.current?.click()}
+                                                                                leftIcon={<Icon as={FaFilePdf} fontSize="12px" />}
+                                                                                onClick={() => setJoiningLetterTarget(viewEmployee)}
                                                                                 w="full"
                                                                             >
-                                                                                + Upload Joining Letter (PDF)
+                                                                                Generate Joining Letter
                                                                             </Button>
                                                                         </VStack>
                                                                     )}
@@ -6249,6 +6248,32 @@ const EmployeeMaster = ({ isInsideServices = false }) => {
                                 </AlertDialogContent>
                             </AlertDialogOverlay>
                         </AlertDialog>
+
+                        {/* Generate Joining / Appointment Letter Modal */}
+                        <JoiningLetterModal
+                            isOpen={!!joiningLetterTarget}
+                            onClose={() => setJoiningLetterTarget(null)}
+                            employee={joiningLetterTarget}
+                            companiesData={companiesData}
+                            companyList={companyList}
+                            allEmployees={employees}
+                            onAttachedSuccess={(updatedEmp) => {
+                                fetchEmployees();
+                                if (updatedEmp && viewEmployee && viewEmployee._id === updatedEmp._id) {
+                                    setViewEmployee(updatedEmp);
+                                }
+                                if (updatedEmp && editId && editId === updatedEmp._id) {
+                                    setExistingDocs(prev => ({
+                                        ...prev,
+                                        joiningLetter: updatedEmp.joiningLetter || prev.joiningLetter,
+                                        joiningLetters: updatedEmp.joiningLetters || prev.joiningLetters,
+                                    }));
+                                }
+                            }}
+                            onAttachLocalFile={(pdfFile) => {
+                                setFiles(prev => ({ ...prev, joiningLetter: pdfFile }));
+                            }}
+                        />
 
                     </CardBody>
                 </Card>
