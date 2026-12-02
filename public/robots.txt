@@ -43,10 +43,11 @@ Allow: /about
 Allow: /contact
 Allow: /unique-lab-instruments
 
-# Disallow private operational portals
+# Disallow private operational portals & non-indexable paths
 Disallow: /admin/
 Disallow: /employee/
 Disallow: /api/
+Disallow: /cdn-cgi/
 
 # Host
 Host: https://uecivil.com
