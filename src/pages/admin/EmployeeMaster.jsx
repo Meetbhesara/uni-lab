@@ -123,7 +123,6 @@ const EmployeeMaster = ({ isInsideServices = false }) => {
         gender: '',
         maritalStatus: 'Single',
         marriageDate: '',
-        joiningDate: '',
         reportedTo: '',
         insuranceNumber: '',
         insuranceProvider: '',
@@ -173,6 +172,7 @@ const EmployeeMaster = ({ isInsideServices = false }) => {
     });
     const [photoPreview, setPhotoPreview] = useState(null);
     const [existingDocs, setExistingDocs] = useState({
+        photo: null,
         aadharCard: null,
         panCard: null,
         voterId: null,
@@ -587,8 +587,6 @@ const EmployeeMaster = ({ isInsideServices = false }) => {
     const [searchQuery, setSearchQuery] = useState('');
     const [viewMode, setViewMode] = useState(() => typeof window !== 'undefined' && window.innerWidth < 768 ? 'card' : 'table');
     const [employeeViewSubTab, setEmployeeViewSubTab] = useState('active'); // 'active' or 'deactive'
-    const { isOpen: isConfirmOpen, onOpen: onConfirmOpen, onClose: onConfirmClose } = useDisclosure();
-    const cancelRef = React.useRef();
 
     const tabConfig = [
         { id: 'form', label: 'Form', permission: 'employeeMaster_form' },
@@ -735,7 +733,6 @@ const EmployeeMaster = ({ isInsideServices = false }) => {
                 company: '', branch: '',
                 dob: '', bloodGroup: '', gender: '',
                 maritalStatus: 'Single', marriageDate: '',
-                joiningDate: '',
                 reportedTo: '',
                 insuranceNumber: '', insuranceProvider: '', insuranceExpiry: '',
                 mediclaimNumber: '', mediclaimProvider: '', mediclaimExpiry: '',
@@ -765,6 +762,7 @@ const EmployeeMaster = ({ isInsideServices = false }) => {
                 resume: null, joiningLetter: null, salarySlips: [], bankDocuments: [], insuranceDocs: [], mediclaimDocs: [], companyItemDocs: []
             });
             setExistingDocs({
+                photo: null,
                 aadharCard: null, panCard: null, voterId: null, drivingLicense: null,
                 resume: null, resumes: [], joiningLetter: null, joiningLetters: [], salarySlips: [], bankDocuments: [], insuranceDocs: [], mediclaimDocs: [], companyItemDocs: []
             });
@@ -789,7 +787,6 @@ const EmployeeMaster = ({ isInsideServices = false }) => {
                 gender: emp.gender || '',
                 maritalStatus: emp.maritalStatus || 'Single',
                 marriageDate: emp.marriageDate || '',
-                joiningDate: emp.joiningDate || '',
                 reportedTo: emp.reportedTo || '',
                 insuranceNumber: emp.companyItems?.insuranceNumber || '',
                 insuranceProvider: emp.companyItems?.insuranceProvider || '',
@@ -829,6 +826,7 @@ const EmployeeMaster = ({ isInsideServices = false }) => {
                 resume: null, joiningLetter: null, salarySlips: [], bankDocuments: [], insuranceDocs: [], mediclaimDocs: [], companyItemDocs: []
             });
             setExistingDocs({
+                photo: emp.photo || null,
                 aadharCard: emp.aadharCard || null,
                 panCard: emp.panCard || null,
                 voterId: emp.voterId || null,
@@ -937,6 +935,19 @@ const EmployeeMaster = ({ isInsideServices = false }) => {
 
     const removeSingleNewFile = (field) => {
         setFiles(prev => ({ ...prev, [field]: null }));
+        const inputEl = document.getElementById(`${field}-upload`);
+        if (inputEl) inputEl.value = '';
+        if (field === 'photo') {
+            setPhotoPreview(existingDocs?.photo?.url ? `${API_BASE_URL}${existingDocs.photo.url}` : null);
+        }
+    };
+
+    const removeEmployeePhoto = () => {
+        setFiles(prev => ({ ...prev, photo: null }));
+        setExistingDocs(prev => ({ ...prev, photo: null }));
+        setPhotoPreview(null);
+        const inputEl = document.getElementById('photo-upload');
+        if (inputEl) inputEl.value = '';
     };
 
     const removeBankDocument = (index) => removeFileItem('bankDocuments', index);
@@ -998,16 +1009,15 @@ const EmployeeMaster = ({ isInsideServices = false }) => {
             return;
         }
 
-        if (formData.accountNumber !== formData.confirmAccountNumber) {
-            toast({ title: 'Account numbers do not match', status: 'error', duration: 3000 });
+        if ((formData.accountNumber || '').trim() !== (formData.confirmAccountNumber || '').trim()) {
+            toast({ title: 'Account numbers do not match', description: 'Account Number and Confirm Account Number must be identical.', status: 'error', duration: 3000 });
             return;
         }
 
-        onConfirmOpen();
+        await confirmSubmit();
     };
 
     const confirmSubmit = async () => {
-        onConfirmClose();
         setIsLoading(true);
         try {
             let currentEmpId = nextEmpId;
@@ -1031,7 +1041,6 @@ const EmployeeMaster = ({ isInsideServices = false }) => {
             uploadData.append('gender', formData.gender || '');
             uploadData.append('maritalStatus', formData.maritalStatus || 'Single');
             uploadData.append('marriageDate', formData.marriageDate || '');
-            uploadData.append('joiningDate', formData.joiningDate || '');
             uploadData.append('reportedTo', formData.reportedTo || '');
             uploadData.append('companyItems', JSON.stringify({
                 insuranceNumber: formData.insuranceNumber || '',
@@ -1078,6 +1087,11 @@ const EmployeeMaster = ({ isInsideServices = false }) => {
             });
 
             if (editId) {
+                uploadData.append('existingPhoto', JSON.stringify(existingDocs.photo || null));
+                uploadData.append('existingAadharCard', JSON.stringify(existingDocs.aadharCard || null));
+                uploadData.append('existingPanCard', JSON.stringify(existingDocs.panCard || null));
+                uploadData.append('existingVoterId', JSON.stringify(existingDocs.voterId || null));
+                uploadData.append('existingDrivingLicense', JSON.stringify(existingDocs.drivingLicense || null));
                 uploadData.append('existingBankDocuments', JSON.stringify(existingDocs.bankDocuments || []));
                 uploadData.append('existingResume', JSON.stringify(existingDocs.resume || null));
                 uploadData.append('existingResumes', JSON.stringify(existingDocs.resumes || []));
@@ -1109,7 +1123,6 @@ const EmployeeMaster = ({ isInsideServices = false }) => {
                     gender: '',
                     maritalStatus: 'Single',
                     marriageDate: '',
-                    joiningDate: '',
                     reportedTo: '',
                     insuranceNumber: '',
                     insuranceProvider: '',
@@ -1148,6 +1161,7 @@ const EmployeeMaster = ({ isInsideServices = false }) => {
                     resume: null, joiningLetter: null, salarySlips: [], bankDocuments: [], insuranceDocs: [], mediclaimDocs: [], companyItemDocs: []
                 });
                 setExistingDocs({
+                    photo: null,
                     aadharCard: null, panCard: null, voterId: null, drivingLicense: null,
                     resume: null, resumes: [], joiningLetter: null, joiningLetters: [], salarySlips: [], bankDocuments: [], insuranceDocs: [], mediclaimDocs: [], companyItemDocs: []
                 });
@@ -1169,7 +1183,9 @@ const EmployeeMaster = ({ isInsideServices = false }) => {
 
     const FileUploadInput = ({ label, field, icon }) => {
         const hasExisting = existingDocs && existingDocs[field] && existingDocs[field].url;
+        const newFile = files[field];
         const isPdf = hasExisting && existingDocs[field].name?.toLowerCase().endsWith('.pdf');
+        const isNewPdf = newFile && newFile.name?.toLowerCase().endsWith('.pdf');
 
         return (
             <FormControl>
@@ -1179,9 +1195,9 @@ const EmployeeMaster = ({ isInsideServices = false }) => {
                         h="36px"
                         px={2.5}
                         border="1px dashed"
-                        borderColor={files[field] ? "blue.400" : hasExisting ? "green.300" : "gray.300"}
+                        borderColor={newFile ? "blue.400" : hasExisting ? "green.300" : "gray.300"}
                         borderRadius="md"
-                        bg={files[field] ? "blue.50" : hasExisting ? "green.50" : "white"}
+                        bg={newFile ? "blue.50" : hasExisting ? "green.50" : "white"}
                         display="flex"
                         alignItems="center"
                         justifyContent="center"
@@ -1190,16 +1206,54 @@ const EmployeeMaster = ({ isInsideServices = false }) => {
                         _hover={{ bg: "gray.50", borderColor: "blue.400" }}
                         transition="all 0.15s"
                     >
-                        <input type="file" id={`${field}-upload`} hidden onChange={(e) => handleFileChange(e, field)} accept="image/*,.pdf" />
+                        <input type="file" id={`${field}-upload`} hidden onChange={(e) => handleFileChange(e, field)} accept="image/*,.pdf,.doc,.docx" />
                         <HStack spacing={1.5} justify="center" maxW="full">
-                            <Icon as={icon || FaCloudUploadAlt} w={3.5} h={3.5} color={files[field] ? "blue.500" : hasExisting ? "green.600" : "gray.500"} flexShrink={0} />
-                            <Text fontSize="xs" fontWeight="500" color={files[field] ? "blue.700" : hasExisting ? "green.700" : "gray.600"} noOfLines={1}>
-                                {files[field] ? files[field].name : hasExisting ? `Replace ${label}` : `Upload ${label}`}
+                            <Icon as={icon || FaCloudUploadAlt} w={3.5} h={3.5} color={newFile ? "blue.500" : hasExisting ? "green.600" : "gray.500"} flexShrink={0} />
+                            <Text fontSize="xs" fontWeight="500" color={newFile ? "blue.700" : hasExisting ? "green.700" : "gray.600"} noOfLines={1}>
+                                {newFile ? newFile.name : hasExisting ? `Replace ${label}` : `Upload ${label}`}
                             </Text>
                         </HStack>
                     </Box>
 
-                    {hasExisting && !files[field] && (
+                    {newFile && (
+                        <Box
+                            px={2}
+                            py={1}
+                            bg="blue.50"
+                            borderRadius="md"
+                            border="1px solid"
+                            borderColor="blue.200"
+                            display="flex"
+                            alignItems="center"
+                            justifyContent="space-between"
+                            gap={1}
+                        >
+                            <HStack spacing={1.5} minW={0}>
+                                <Icon as={isNewPdf ? FaFilePdf : FaFileImage} color={isNewPdf ? "red.500" : "blue.500"} fontSize="xs" flexShrink={0} />
+                                <Text fontSize="2xs" fontWeight="500" color="blue.800" isTruncated maxW="115px">
+                                    {newFile.name}
+                                </Text>
+                            </HStack>
+                            <IconButton
+                                aria-label={`Remove selected ${label}`}
+                                title="Remove selected file"
+                                size="xs"
+                                colorScheme="red"
+                                variant="ghost"
+                                h="20px"
+                                w="20px"
+                                minW="20px"
+                                p={0}
+                                icon={<FaTrash size="10px" />}
+                                onClick={(e) => {
+                                    e.stopPropagation();
+                                    removeSingleNewFile(field);
+                                }}
+                            />
+                        </Box>
+                    )}
+
+                    {hasExisting && !newFile && (
                         <Box 
                             px={2}
                             py={1}
@@ -1210,30 +1264,49 @@ const EmployeeMaster = ({ isInsideServices = false }) => {
                             display="flex"
                             alignItems="center"
                             justifyContent="space-between"
+                            gap={1}
                         >
                             <HStack spacing={1.5} minW={0}>
                                 <Icon as={isPdf ? FaFilePdf : FaFileImage} color={isPdf ? "red.500" : "blue.500"} fontSize="xs" flexShrink={0} />
-                                <Text fontSize="2xs" fontWeight="500" color="gray.700" isTruncated maxW="110px">
+                                <Text fontSize="2xs" fontWeight="500" color="gray.700" isTruncated maxW="95px">
                                     {existingDocs[field].name || `${label}`}
                                 </Text>
                             </HStack>
-                            <Button 
-                                size="xs" 
-                                colorScheme="gray" 
-                                variant="outline" 
-                                h="20px"
-                                px={1.5}
-                                fontSize="2xs"
-                                borderRadius="md"
-                                leftIcon={<Icon as={FaEye} fontSize="10px" />}
-                                onClick={(e) => { 
-                                    e.stopPropagation(); 
-                                    const docUrl = getFileUrl(existingDocs[field]);
-                                    if (docUrl) window.open(docUrl, '_blank', 'noopener,noreferrer'); 
-                                }}
-                            >
-                                View
-                            </Button>
+                            <HStack spacing={1} flexShrink={0}>
+                                <Button 
+                                    size="xs" 
+                                    colorScheme="gray" 
+                                    variant="outline" 
+                                    h="20px"
+                                    px={1.5}
+                                    fontSize="2xs"
+                                    borderRadius="md"
+                                    leftIcon={<Icon as={FaEye} fontSize="10px" />}
+                                    onClick={(e) => { 
+                                        e.stopPropagation(); 
+                                        const docUrl = getFileUrl(existingDocs[field]);
+                                        if (docUrl) window.open(docUrl, '_blank', 'noopener,noreferrer'); 
+                                    }}
+                                >
+                                    View
+                                </Button>
+                                <IconButton
+                                    aria-label={`Delete ${label}`}
+                                    title="Delete document"
+                                    size="xs"
+                                    colorScheme="red"
+                                    variant="ghost"
+                                    h="20px"
+                                    w="20px"
+                                    minW="20px"
+                                    p={0}
+                                    icon={<FaTrash size="10px" />}
+                                    onClick={(e) => {
+                                        e.stopPropagation();
+                                        removeSingleExistingDoc(field);
+                                    }}
+                                />
+                            </HStack>
                         </Box>
                     )}
                 </VStack>
@@ -2219,6 +2292,20 @@ const EmployeeMaster = ({ isInsideServices = false }) => {
                             </VStack>
                         )}
                     </Box>
+                    {photoPreview && (
+                        <Button
+                            mt={1.5}
+                            size="xs"
+                            colorScheme="red"
+                            variant="ghost"
+                            h="22px"
+                            fontSize="2xs"
+                            leftIcon={<FaTrash size="10px" />}
+                            onClick={removeEmployeePhoto}
+                        >
+                            Delete Photo
+                        </Button>
+                    )}
                     <Box mt={2}>
                         <Badge colorScheme="purple" variant="subtle" px={2} py={0.5} borderRadius="md" fontSize="xs" fontWeight="600">
                             ID: {nextEmpId || '####'}
@@ -2439,54 +2526,35 @@ const EmployeeMaster = ({ isInsideServices = false }) => {
                         </FormControl>
                     </SimpleGrid>
 
-                    {/* Requirement 7: Report by [id-name] & Date of Joining */}
-                    <SimpleGrid columns={{ base: 1, md: 2 }} spacing={3} mb={1}>
-                        <FormControl>
-                            <FormLabel fontWeight="600" fontSize="xs" color="gray.700" mb={1}>
-                                👔 Reporting To / Manager
-                            </FormLabel>
-                            <Select
-                                size="sm"
-                                h="36px"
-                                borderRadius="md"
-                                borderColor="gray.300"
-                                bg="white"
-                                _focus={{ borderColor: "blue.500", boxShadow: "0 0 0 1px #3182ce" }}
-                                value={formData.reportedTo}
-                                onChange={(e) => handleChange(e, 'reportedTo')}
-                            >
-                                <option value="">None (Top Level Management / Self-Reporting)</option>
-                                {employees
-                                    .filter(e => !editId || e._id !== editId)
-                                    .map(e => {
-                                        const formattedVal = `[${e.empId || '----'} - ${e.name}]`;
-                                        return (
-                                            <option key={e._id} value={formattedVal}>
-                                                {formattedVal} {e.designation ? `— ${e.designation}` : ''} {e.company ? `(${e.company})` : ''}
-                                            </option>
-                                        );
-                                    })
-                                }
-                            </Select>
-                        </FormControl>
-
-                        <FormControl>
-                            <FormLabel fontWeight="600" fontSize="xs" color="gray.700" mb={1}>
-                                📅 Date of Joining
-                            </FormLabel>
-                            <Input
-                                size="sm"
-                                type="date"
-                                h="36px"
-                                borderRadius="md"
-                                borderColor="gray.300"
-                                bg="white"
-                                _focus={{ borderColor: "blue.500", boxShadow: "0 0 0 1px #3182ce" }}
-                                value={formData.joiningDate}
-                                onChange={(e) => handleChange(e, 'joiningDate')}
-                            />
-                        </FormControl>
-                    </SimpleGrid>
+                    {/* Requirement 7: Reporting To / Manager */}
+                    <FormControl mb={1}>
+                        <FormLabel fontWeight="600" fontSize="xs" color="gray.700" mb={1}>
+                            👔 Reporting To / Manager
+                        </FormLabel>
+                        <Select
+                            size="sm"
+                            h="36px"
+                            borderRadius="md"
+                            borderColor="gray.300"
+                            bg="white"
+                            _focus={{ borderColor: "blue.500", boxShadow: "0 0 0 1px #3182ce" }}
+                            value={formData.reportedTo}
+                            onChange={(e) => handleChange(e, 'reportedTo')}
+                        >
+                            <option value="">None (Top Level Management / Self-Reporting)</option>
+                            {employees
+                                .filter(e => !editId || e._id !== editId)
+                                .map(e => {
+                                    const formattedVal = `[${e.empId || '----'} - ${e.name}]`;
+                                    return (
+                                        <option key={e._id} value={formattedVal}>
+                                            {formattedVal} {e.designation ? `— ${e.designation}` : ''} {e.company ? `(${e.company})` : ''}
+                                        </option>
+                                    );
+                                })
+                            }
+                        </Select>
+                    </FormControl>
                 </Box>
             </SimpleGrid>
         </Box>
@@ -3175,24 +3243,43 @@ const EmployeeMaster = ({ isInsideServices = false }) => {
                         placeholder="Account Number"
                         value={formData.accountNumber} 
                         onChange={(e) => handleChange(e, 'accountNumber')}
-                        type="password"
-                        fontWeight="mono"
+                        type="text"
+                        fontFamily="mono"
+                        fontWeight="600"
                     />
                 </FormControl>
-                <FormControl isRequired>
-                    <FormLabel fontWeight="600" fontSize="xs" color="gray.700" mb={1} noOfLines={1}>🔒 Confirm Account Number</FormLabel>
+                <FormControl
+                    isRequired
+                    isInvalid={Boolean(formData.confirmAccountNumber && (formData.accountNumber || '').trim() !== (formData.confirmAccountNumber || '').trim())}
+                >
+                    <FormLabel fontWeight="600" fontSize="xs" color="gray.700" mb={1} noOfLines={1}>Confirm Account Number</FormLabel>
                     <Input 
                         size="sm"
                         h="36px"
                         borderRadius="md" 
                         bg="white" 
-                        borderColor="gray.300"
+                        borderColor={
+                            formData.confirmAccountNumber
+                                ? ((formData.accountNumber || '').trim() === (formData.confirmAccountNumber || '').trim() ? 'green.400' : 'red.400')
+                                : 'gray.300'
+                        }
                         placeholder="Confirm Account Number" 
                         value={formData.confirmAccountNumber} 
                         onChange={(e) => handleChange(e, 'confirmAccountNumber')} 
                         type="text" 
-                        fontWeight="mono"
+                        fontFamily="mono"
+                        fontWeight="600"
                     />
+                    {formData.confirmAccountNumber && (formData.accountNumber || '').trim() !== (formData.confirmAccountNumber || '').trim() && (
+                        <Text fontSize="11px" color="red.500" fontWeight="600" mt={1}>
+                            Account numbers do not match
+                        </Text>
+                    )}
+                    {formData.confirmAccountNumber && (formData.accountNumber || '').trim() === (formData.confirmAccountNumber || '').trim() && (
+                        <Text fontSize="11px" color="green.600" fontWeight="600" mt={1}>
+                            ✓ Account numbers match
+                        </Text>
+                    )}
                 </FormControl>
                 <MultiDocUploader
                     label="Bank Proof (Passbook / Cheque)"
@@ -6219,35 +6306,6 @@ const EmployeeMaster = ({ isInsideServices = false }) => {
                                 </ModalFooter>
                             </ModalContent>
                         </Modal>
-
-                        {/* Mandatory Submission Confirmation */}
-                        <AlertDialog
-                            isOpen={isConfirmOpen}
-                            leastDestructiveRef={cancelRef}
-                            onClose={onConfirmClose}
-                            isCentered
-                        >
-                            <AlertDialogOverlay>
-                                <AlertDialogContent borderRadius="2xl" mx={4}>
-                                    <AlertDialogHeader fontSize="lg" fontWeight="bold">
-                                        Confirm Employee Registration
-                                    </AlertDialogHeader>
-                                    <AlertDialogBody>
-                                        Are you sure you want to {editId ? 'update' : 'register'} <strong>{formData.name}</strong>?
-                                        <br /><br />
-                                        Please ensure the <strong>Account Number</strong> and <strong>IFSC Code</strong> are correct as these cannot be easily changed later.
-                                    </AlertDialogBody>
-                                    <AlertDialogFooter>
-                                        <Button ref={cancelRef} onClick={onConfirmClose} borderRadius="full">
-                                            Go Back
-                                        </Button>
-                                        <Button colorScheme="blue" onClick={confirmSubmit} ml={3} borderRadius="full" px={10} shadow="md">
-                                            Confirm & Save
-                                        </Button>
-                                    </AlertDialogFooter>
-                                </AlertDialogContent>
-                            </AlertDialogOverlay>
-                        </AlertDialog>
 
                         {/* Generate Joining / Appointment Letter Modal */}
                         <JoiningLetterModal
