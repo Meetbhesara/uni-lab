@@ -7522,6 +7522,9 @@ const ClientMasterForm = () => {
     const [nextId, setNextId] = useState('');
     const [clients, setClients] = useState([]);
     const [editId, setEditId] = useState('');
+    const [showGroupDropdown, setShowGroupDropdown] = useState(false);
+    const [customCreatedGroups, setCustomCreatedGroups] = useState([]);
+    const groupBoxRef = React.useRef(null);
     const [searchQuery, setSearchQuery] = useState('');
     const [viewMode, setViewMode] = useState('table');
     const [viewClient, setViewClient] = useState(null);
@@ -7585,6 +7588,40 @@ const ClientMasterForm = () => {
     const [existingDocs, setExistingDocs] = useState(EMPTY_CLIENT_FILES);
     const [removedDocTypes, setRemovedDocTypes] = useState([]);
 
+    const availableGroups = useMemo(() => {
+        const seen = new Set();
+        const groups = [];
+        const addGroup = (raw) => {
+            const cleaned = String(raw || '').trim();
+            if (!cleaned) return;
+            const key = cleaned.toLowerCase();
+            if (!seen.has(key)) {
+                seen.add(key);
+                groups.push(cleaned);
+            }
+        };
+        clients.forEach(c => addGroup(c.clientGroup || c.group));
+        customCreatedGroups.forEach(g => addGroup(g));
+        return groups.sort((a, b) => a.localeCompare(b));
+    }, [clients, customCreatedGroups]);
+
+    const groupSearchTerm = String(formData.clientGroup || '').trim().toLowerCase();
+    const filteredGroupOptions = availableGroups.filter(g =>
+        !groupSearchTerm || g.toLowerCase().includes(groupSearchTerm)
+    );
+    const hasExactGroupMatch = groupSearchTerm
+        ? availableGroups.some(g => g.toLowerCase() === groupSearchTerm)
+        : true;
+
+    const selectOrCreateGroup = (groupValue) => {
+        const trimmed = String(groupValue || '').trim();
+        setFormData(prev => ({ ...prev, clientGroup: trimmed }));
+        if (trimmed && !availableGroups.some(g => g.toLowerCase() === trimmed.toLowerCase())) {
+            setCustomCreatedGroups(prev => [...prev, trimmed]);
+        }
+        setShowGroupDropdown(false);
+    };
+
     const fetchNextId = async (clientNameParam = '') => {
         const trimmed = String(clientNameParam || '').trim();
         if (!trimmed) {
@@ -7606,7 +7643,14 @@ const ClientMasterForm = () => {
 
     useEffect(() => {
         fetchClients();
+        const handleOutsideClick = (e) => {
+            if (groupBoxRef.current && !groupBoxRef.current.contains(e.target)) {
+                setShowGroupDropdown(false);
+            }
+        };
+        document.addEventListener('mousedown', handleOutsideClick);
         return () => {
+            document.removeEventListener('mousedown', handleOutsideClick);
             if (pincodeAbortRef.current) pincodeAbortRef.current.abort();
             if (ifscAbortRef.current) ifscAbortRef.current.abort();
         };
@@ -7646,6 +7690,7 @@ const ClientMasterForm = () => {
     const handleSelectClient = (e) => {
         const id = e.target.value;
         resetPincodeLookup();
+        setShowGroupDropdown(false);
         setEditId(id);
         if (!id) {
             setFormData(EMPTY_CLIENT_FORM);
@@ -7924,7 +7969,12 @@ const ClientMasterForm = () => {
 
             if (response.data.success) {
                 toast({ title: editId ? "Updated" : "Success", description: editId ? "Client updated successfully" : "Client record stored successfully", status: "success", duration: 3000 });
+                const savedGroup = String(formData.clientGroup || '').trim();
+                if (savedGroup && !availableGroups.some(g => g.toLowerCase() === savedGroup.toLowerCase())) {
+                    setCustomCreatedGroups(prev => [...prev, savedGroup]);
+                }
                 resetPincodeLookup();
+                setShowGroupDropdown(false);
                 setFormData(EMPTY_CLIENT_FORM);
                 setContactNumbers(['']);
                 setEmails(['']);
@@ -8164,21 +8214,131 @@ const ClientMasterForm = () => {
                                                         Folder: {formatClientFolderPreview(nextId, formData.clientName)}
                                                     </Text>
                                                 )}
-                                                <FormControl maxW={{ sm: "260px" }}>
+                                                <FormControl maxW={{ sm: "260px" }} position="relative" ref={groupBoxRef}>
                                                     <FormLabel fontWeight="bold" fontSize="xs" mb={1} color="gray.600">Group</FormLabel>
-                                                    <HStack bg="gray.50" p={1} borderRadius="xl" border="1px solid" borderColor="gray.200">
-                                                        <Icon as={FaLayerGroup} ml={2.5} color="orange.500" boxSize={3.5} />
+                                                    <HStack
+                                                        bg="gray.50"
+                                                        p={1}
+                                                        borderRadius="xl"
+                                                        border="1px solid"
+                                                        borderColor={showGroupDropdown ? "orange.400" : "gray.200"}
+                                                    >
+                                                        <Icon as={FaLayerGroup} ml={2.5} color="orange.500" boxSize={3.5} flexShrink={0} />
                                                         <Input
                                                             name="clientGroup"
                                                             variant="unstyled"
                                                             px={2}
                                                             py={1.5}
                                                             fontSize="sm"
-                                                            placeholder="Enter Group"
+                                                            placeholder="Select or type Group"
                                                             value={formData.clientGroup || ''}
-                                                            onChange={handleChange}
+                                                            onFocus={() => setShowGroupDropdown(true)}
+                                                            onChange={(e) => {
+                                                                handleChange(e);
+                                                                setShowGroupDropdown(true);
+                                                            }}
+                                                            onKeyDown={(e) => {
+                                                                if (e.key === 'Enter' && formData.clientGroup?.trim()) {
+                                                                    e.preventDefault();
+                                                                    selectOrCreateGroup(formData.clientGroup);
+                                                                } else if (e.key === 'Escape') {
+                                                                    setShowGroupDropdown(false);
+                                                                }
+                                                            }}
+                                                            autoComplete="off"
+                                                        />
+                                                        {formData.clientGroup && (
+                                                            <IconButton
+                                                                aria-label="Clear group"
+                                                                icon={<FaTimes size="10px" />}
+                                                                size="xs"
+                                                                variant="ghost"
+                                                                colorScheme="gray"
+                                                                onClick={() => {
+                                                                    setFormData(prev => ({ ...prev, clientGroup: '' }));
+                                                                    setShowGroupDropdown(true);
+                                                                }}
+                                                            />
+                                                        )}
+                                                        <IconButton
+                                                            aria-label="Toggle group options"
+                                                            icon={<Icon as={FaChevronDown} boxSize={3} />}
+                                                            size="xs"
+                                                            variant="ghost"
+                                                            colorScheme="orange"
+                                                            onClick={() => setShowGroupDropdown(prev => !prev)}
                                                         />
                                                     </HStack>
+
+                                                    {showGroupDropdown && (
+                                                        <Box
+                                                            position="absolute"
+                                                            top="100%"
+                                                            left={0}
+                                                            right={0}
+                                                            mt={1}
+                                                            bg="white"
+                                                            borderRadius="xl"
+                                                            boxShadow="lg"
+                                                            border="1px solid"
+                                                            borderColor="gray.200"
+                                                            zIndex={30}
+                                                            maxH="210px"
+                                                            overflowY="auto"
+                                                        >
+                                                            {filteredGroupOptions.map((grp) => {
+                                                                const isSelected = String(formData.clientGroup || '').trim().toLowerCase() === grp.toLowerCase();
+                                                                return (
+                                                                    <Flex
+                                                                        key={grp}
+                                                                        px={3}
+                                                                        py={2}
+                                                                        align="center"
+                                                                        justify="space-between"
+                                                                        cursor="pointer"
+                                                                        bg={isSelected ? "orange.50" : "white"}
+                                                                        _hover={{ bg: "orange.50" }}
+                                                                        onMouseDown={(e) => {
+                                                                            e.preventDefault();
+                                                                            selectOrCreateGroup(grp);
+                                                                        }}
+                                                                    >
+                                                                        <Text fontSize="xs" fontWeight={isSelected ? "700" : "500"} color="gray.800" isTruncated>
+                                                                            {grp}
+                                                                        </Text>
+                                                                        {isSelected && <Icon as={FaCheck} boxSize={3} color="orange.500" />}
+                                                                    </Flex>
+                                                                );
+                                                            })}
+                                                            {!hasExactGroupMatch && formData.clientGroup?.trim() && (
+                                                                <Flex
+                                                                    px={3}
+                                                                    py={2}
+                                                                    align="center"
+                                                                    gap={2}
+                                                                    cursor="pointer"
+                                                                    bg="green.50"
+                                                                    borderTop={filteredGroupOptions.length > 0 ? "1px solid" : "none"}
+                                                                    borderColor="gray.100"
+                                                                    _hover={{ bg: "green.100" }}
+                                                                    onMouseDown={(e) => {
+                                                                        e.preventDefault();
+                                                                        selectOrCreateGroup(formData.clientGroup);
+                                                                    }}
+                                                                >
+                                                                    <Icon as={FaPlus} boxSize={3} color="green.600" />
+                                                                    <Text fontSize="xs" fontWeight="700" color="green.700" isTruncated>
+                                                                        Add &quot;{formData.clientGroup.trim()}&quot;
+                                                                    </Text>
+                                                                </Flex>
+                                                            )}
+                                                            {filteredGroupOptions.length === 0 && !formData.clientGroup?.trim() && (
+                                                                <Text px={3} py={2.5} fontSize="xs" color="gray.400">
+                                                                    No groups yet — type to create one
+                                                                </Text>
+                                                            )}
+                                                        </Box>
+                                                    )}
                                                 </FormControl>
                                             </VStack>
                                         </HStack>
