@@ -7453,7 +7453,7 @@ const VehicleMasterForm = () => {
                             <ModalFooter bg="gray.100" borderTop="1px solid" borderColor="gray.200" p={4}>
                                 <Text fontSize="xs" color="gray.500" flex={1}>
                                     Showing {selectedVehicleUsageRows.length} entries for <strong>{selectedUsageVehicle.vehicleNumber}</strong>
-                                </Text>
+                             </Text>
                                 <Button
                                     size="sm"
                                     variant="ghost"
@@ -7475,11 +7475,14 @@ const getClientIdRangeForName = (clientName) => {
     const trimmed = String(clientName || '').trim().toUpperCase();
     const firstChar = trimmed.charAt(0);
     const code = firstChar ? firstChar.charCodeAt(0) : 0;
-    if (code >= 65 && code <= 90) {
-        const base = (code - 64) * 100000;
-        return { base, max: base + 99999 };
+    if (code === 65) {
+        return { base: 1, max: 99999 };
     }
-    return { base: 2700000, max: 2799999 };
+    if (code >= 66 && code <= 90) {
+        const prefix = (code - 64) * 100000;
+        return { base: prefix + 1, max: prefix + 99999 };
+    }
+    return { base: 2700001, max: 2799999 };
 };
 
 const computePreviewClientId = (clientName, existingClients = []) => {
@@ -7493,7 +7496,7 @@ const computePreviewClientId = (clientName, existingClients = []) => {
             if (maxInBucket === null || parsed > maxInBucket) maxInBucket = parsed;
         }
     }
-    return String(maxInBucket !== null ? maxInBucket + 1 : base);
+    return String(maxInBucket !== null ? maxInBucket + 1 : base).padStart(6, '0');
 };
 
 const formatClientFolderPreview = (clientId, clientName) => {
@@ -7509,6 +7512,13 @@ const formatClientFolderPreview = (clientId, clientName) => {
 const ClientMasterForm = () => {
     const toast = useToast();
     const [isLoading, setIsLoading] = useState(false);
+    const [pincodeLoading, setPincodeLoading] = useState(false);
+    const [pincodeError, setPincodeError] = useState('');
+    const pincodeAbortRef = React.useRef(null);
+    const [ifscLoading, setIfscLoading] = useState(false);
+    const [ifscInfo, setIfscInfo] = useState('');
+    const [ifscError, setIfscError] = useState('');
+    const ifscAbortRef = React.useRef(null);
     const [nextId, setNextId] = useState('');
     const [clients, setClients] = useState([]);
     const [editId, setEditId] = useState('');
@@ -7522,27 +7532,58 @@ const ClientMasterForm = () => {
     const filteredClients = clients.filter(c =>
         c.clientName?.toLowerCase().includes(searchQuery.toLowerCase()) ||
         c.clientId?.toLowerCase().includes(searchQuery.toLowerCase()) ||
+        c.clientGroup?.toLowerCase().includes(searchQuery.toLowerCase()) ||
         c.folderName?.toLowerCase().includes(searchQuery.toLowerCase()) ||
         c.refNo?.toLowerCase().includes(searchQuery.toLowerCase()) ||
+        c.district?.toLowerCase().includes(searchQuery.toLowerCase()) ||
+        c.pincode?.toLowerCase().includes(searchQuery.toLowerCase()) ||
+        c.bankDetails?.bankName?.toLowerCase().includes(searchQuery.toLowerCase()) ||
+        c.bankDetails?.bankAddress?.toLowerCase().includes(searchQuery.toLowerCase()) ||
+        c.bankDetails?.accountNumber?.toLowerCase().includes(searchQuery.toLowerCase()) ||
+        c.bankDetails?.ifscCode?.toLowerCase().includes(searchQuery.toLowerCase()) ||
+        c.bankDetails?.accountHolderName?.toLowerCase().includes(searchQuery.toLowerCase()) ||
         c.contactPersonPhone?.toLowerCase().includes(searchQuery.toLowerCase())
     );
 
-    const [formData, setFormData] = useState({
+    const EMPTY_CLIENT_FORM = {
         clientName: '',
+        clientGroup: '',
         contactPersonName: '',
         panCard: '',
         clientAddress: '',
         pincode: '',
+        district: '',
         state: '',
+        accountHolderName: '',
+        accountNumber: '',
+        ifscCode: '',
+        bankName: '',
+        bankAddress: '',
+        openingBalanceAmount: '',
+        openingBalanceType: '',
         gstNo: '',
         msmeNo: ''
-    });
+    };
+
+    const EMPTY_CLIENT_FILES = {
+        gstCert: null,
+        panCert: null,
+        msmeCert: null,
+        bankPhoto: null
+    };
+    const DOC_TYPE_BY_FIELD = {
+        gstCert: 'GST',
+        panCert: 'PAN',
+        msmeCert: 'MSME',
+        bankPhoto: 'BANK'
+    };
+
+    const [formData, setFormData] = useState(EMPTY_CLIENT_FORM);
     const [contactNumbers, setContactNumbers] = useState(['']);
     const [emails, setEmails] = useState(['']);
-    const [files, setFiles] = useState({
-        gstCert: null,
-        msmeCert: null
-    });
+    const [files, setFiles] = useState(EMPTY_CLIENT_FILES);
+    const [existingDocs, setExistingDocs] = useState(EMPTY_CLIENT_FILES);
+    const [removedDocTypes, setRemovedDocTypes] = useState([]);
 
     const fetchNextId = async (clientNameParam = '') => {
         const trimmed = String(clientNameParam || '').trim();
@@ -7565,6 +7606,10 @@ const ClientMasterForm = () => {
 
     useEffect(() => {
         fetchClients();
+        return () => {
+            if (pincodeAbortRef.current) pincodeAbortRef.current.abort();
+            if (ifscAbortRef.current) ifscAbortRef.current.abort();
+        };
     }, []);
 
     useEffect(() => {
@@ -7582,14 +7627,33 @@ const ClientMasterForm = () => {
         return () => clearTimeout(timer);
     }, [formData.clientName, editId, clients]);
 
+    const resetPincodeLookup = () => {
+        if (pincodeAbortRef.current) {
+            pincodeAbortRef.current.abort();
+            pincodeAbortRef.current = null;
+        }
+        setPincodeLoading(false);
+        setPincodeError('');
+        if (ifscAbortRef.current) {
+            ifscAbortRef.current.abort();
+            ifscAbortRef.current = null;
+        }
+        setIfscLoading(false);
+        setIfscInfo('');
+        setIfscError('');
+    };
+
     const handleSelectClient = (e) => {
         const id = e.target.value;
+        resetPincodeLookup();
         setEditId(id);
         if (!id) {
-            setFormData({ clientName: '', contactPersonName: '', panCard: '', clientAddress: '', pincode: '', state: '', gstNo: '', msmeNo: '' });
+            setFormData(EMPTY_CLIENT_FORM);
             setContactNumbers(['']);
             setEmails(['']);
-            setFiles({ gstCert: null, msmeCert: null });
+            setFiles(EMPTY_CLIENT_FILES);
+            setExistingDocs(EMPTY_CLIENT_FILES);
+            setRemovedDocTypes([]);
             fetchNextId();
             return;
         }
@@ -7598,14 +7662,33 @@ const ClientMasterForm = () => {
             setNextId(c.clientId || '');
             setFormData({
                 clientName: c.clientName || '',
+                clientGroup: c.clientGroup || c.group || '',
                 contactPersonName: c.contactPerson?.name || '',
                 panCard: c.panCard || '',
                 clientAddress: c.clientAddress || '',
                 pincode: c.pincode || '',
+                district: c.district || '',
                 state: c.state || '',
+                accountHolderName: c.bankDetails?.accountHolderName || '',
+                accountNumber: c.bankDetails?.accountNumber || '',
+                ifscCode: c.bankDetails?.ifscCode || '',
+                bankName: c.bankDetails?.bankName || '',
+                bankAddress: c.bankDetails?.bankAddress || '',
+                openingBalanceAmount: c.openingBalance?.amount !== undefined && c.openingBalance?.amount !== null ? String(c.openingBalance.amount) : '',
+                openingBalanceType: c.openingBalance?.type || '',
                 gstNo: c.gstNo || '',
                 msmeNo: c.msmeNo || ''
             });
+            const docsArr = Array.isArray(c.documents) ? c.documents : [];
+            const findDocByType = (t) => docsArr.find(d => String(d.type || '').toUpperCase() === t) || null;
+            setFiles(EMPTY_CLIENT_FILES);
+            setExistingDocs({
+                gstCert: findDocByType('GST'),
+                panCert: findDocByType('PAN'),
+                msmeCert: findDocByType('MSME'),
+                bankPhoto: findDocByType('BANK')
+            });
+            setRemovedDocTypes([]);
             setContactNumbers(c.contactNumbers?.length > 0 ? c.contactNumbers : (c.contactPerson?.phone ? [c.contactPerson.phone] : ['']));
             // Load multiple emails: prefer emails array, fall back to single email
             const loadedEmails = c.emails?.length > 0 ? c.emails : (c.email ? [c.email] : ['']);
@@ -7622,10 +7705,14 @@ const ClientMasterForm = () => {
             toast({ title: 'Deleted', status: 'info', duration: 2000 });
             fetchClients();
             if (editId === id) {
+                resetPincodeLookup();
                 setEditId('');
-                setFormData({ clientName: '', contactPersonName: '', panCard: '', clientAddress: '', pincode: '', state: '', gstNo: '', msmeNo: '' });
+                setFormData(EMPTY_CLIENT_FORM);
                 setContactNumbers(['']);
                 setEmails(['']);
+                setFiles(EMPTY_CLIENT_FILES);
+                setExistingDocs(EMPTY_CLIENT_FILES);
+                setRemovedDocTypes([]);
                 fetchNextId();
             }
         } catch (err) {
@@ -7649,13 +7736,139 @@ const ClientMasterForm = () => {
     const addEmail = () => setEmails([...emails, '']);
     const removeEmail = (index) => setEmails(emails.filter((_, i) => i !== index));
 
+    const lookupDistrictByPincode = async (cleanPincode) => {
+        if (pincodeAbortRef.current) {
+            pincodeAbortRef.current.abort();
+        }
+        setPincodeError('');
+        if (cleanPincode.length !== 6) {
+            setPincodeLoading(false);
+            return;
+        }
+
+        const controller = new AbortController();
+        pincodeAbortRef.current = controller;
+        setPincodeLoading(true);
+        try {
+            const res = await fetch(`https://api.postalpincode.in/pincode/${cleanPincode}`, {
+                signal: controller.signal
+            });
+            const data = await res.json();
+            const entry = Array.isArray(data) ? data[0] : null;
+            if (entry?.Status === 'Success' && Array.isArray(entry.PostOffice) && entry.PostOffice.length > 0) {
+                const firstPostOffice = entry.PostOffice[0];
+                const fetchedDistrict = String(firstPostOffice.District || '').trim();
+                const fetchedState = String(firstPostOffice.State || '').trim();
+                setFormData(prev => {
+                    if (prev.pincode !== cleanPincode) return prev;
+                    return {
+                        ...prev,
+                        district: fetchedDistrict || prev.district,
+                        state: fetchedState || prev.state
+                    };
+                });
+            } else {
+                setPincodeError('District not found for this pincode — enter manually');
+            }
+        } catch (err) {
+            if (err.name !== 'AbortError') {
+                setPincodeError('Could not fetch district automatically — enter manually');
+            }
+        } finally {
+            if (pincodeAbortRef.current === controller) {
+                setPincodeLoading(false);
+            }
+        }
+    };
+
+    const lookupBankByIfsc = async (cleanIfsc) => {
+        if (ifscAbortRef.current) {
+            ifscAbortRef.current.abort();
+        }
+        setIfscError('');
+        setIfscInfo('');
+        if (cleanIfsc.length !== 11) {
+            setIfscLoading(false);
+            return;
+        }
+
+        const controller = new AbortController();
+        ifscAbortRef.current = controller;
+        setIfscLoading(true);
+        try {
+            const res = await fetch(`https://ifsc.razorpay.com/${cleanIfsc}`, {
+                signal: controller.signal
+            });
+            if (res.ok) {
+                const data = await res.json();
+                const fetchedBank = String(data.BANK || '').trim();
+                const fetchedBranch = String(data.BRANCH || '').trim();
+                const fetchedAddress = String(data.ADDRESS || '').trim();
+                const fullBankAddress = [fetchedBranch, fetchedAddress].filter(Boolean).join(', ');
+                setFormData(prev => {
+                    if (prev.ifscCode !== cleanIfsc) return prev;
+                    return {
+                        ...prev,
+                        bankName: fetchedBank || prev.bankName,
+                        bankAddress: fullBankAddress || prev.bankAddress
+                    };
+                });
+                if (fetchedBranch) {
+                    setIfscInfo(`Branch: ${fetchedBranch}`);
+                }
+            } else {
+                setIfscError('Invalid IFSC code — enter bank details manually');
+            }
+        } catch (err) {
+            if (err.name !== 'AbortError') {
+                setIfscError('Could not fetch bank details — enter manually');
+            }
+        } finally {
+            if (ifscAbortRef.current === controller) {
+                setIfscLoading(false);
+            }
+        }
+    };
+
     const handleChange = (e) => {
         const { name, value } = e.target;
+        if (name === 'pincode') {
+            const cleanPincode = String(value || '').replace(/\D/g, '').slice(0, 6);
+            setFormData(prev => ({ ...prev, pincode: cleanPincode }));
+            lookupDistrictByPincode(cleanPincode);
+            return;
+        }
+        if (name === 'ifscCode') {
+            const cleanIfsc = String(value || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 11);
+            setFormData(prev => ({ ...prev, ifscCode: cleanIfsc }));
+            lookupBankByIfsc(cleanIfsc);
+            return;
+        }
         setFormData(prev => ({ ...prev, [name]: value }));
     };
 
     const handleFileChange = (e, field) => {
-        setFiles(prev => ({ ...prev, [field]: e.target.files[0] }));
+        const selected = e.target.files?.[0] || null;
+        if (!selected) return;
+        setFiles(prev => ({ ...prev, [field]: selected }));
+        const docType = DOC_TYPE_BY_FIELD[field];
+        if (docType) {
+            setRemovedDocTypes(prev => prev.filter(t => t !== docType));
+        }
+    };
+
+    const removeNewClientFile = (field) => {
+        setFiles(prev => ({ ...prev, [field]: null }));
+        const inputEl = document.getElementById(`${field}-client-upload`);
+        if (inputEl) inputEl.value = '';
+    };
+
+    const removeExistingClientDoc = (field) => {
+        setExistingDocs(prev => ({ ...prev, [field]: null }));
+        const docType = DOC_TYPE_BY_FIELD[field];
+        if (docType) {
+            setRemovedDocTypes(prev => (prev.includes(docType) ? prev : [...prev, docType]));
+        }
     };
 
     const handleSubmit = async (e) => {
@@ -7672,6 +7885,22 @@ const ClientMasterForm = () => {
             Object.keys(formData).forEach(key => {
                 uploadData.append(key, formData[key] || '');
             });
+            uploadData.append('bankDetails', JSON.stringify({
+                accountHolderName: formData.accountHolderName || '',
+                accountNumber: formData.accountNumber || '',
+                ifscCode: formData.ifscCode || '',
+                bankName: formData.bankName || '',
+                bankAddress: formData.bankAddress || ''
+            }));
+            uploadData.append('openingBalance', JSON.stringify({
+                amount: formData.openingBalanceAmount === '' ? 0 : Number(formData.openingBalanceAmount) || 0,
+                type: (() => {
+                    const t = String(formData.openingBalanceType || '').trim();
+                    if (/^cr$/i.test(t)) return 'Cr';
+                    if (/^dr$/i.test(t)) return 'Dr';
+                    return t;
+                })()
+            }));
             uploadData.append('contactNumbers', JSON.stringify(contactNumbers.filter(n => n.trim() !== '')));
             // Send emails as JSON array
             const cleanedEmails = emails.filter(e => e.trim() !== '');
@@ -7679,7 +7908,12 @@ const ClientMasterForm = () => {
             // Also send first email as legacy `email` field for backward compat
             uploadData.append('email', cleanedEmails[0] || '');
             if (files.gstCert) uploadData.append('gstCert', files.gstCert);
+            if (files.panCert) uploadData.append('panCert', files.panCert);
             if (files.msmeCert) uploadData.append('msmeCert', files.msmeCert);
+            if (files.bankPhoto) uploadData.append('bankPhoto', files.bankPhoto);
+            if (editId && removedDocTypes.length > 0) {
+                uploadData.append('removedDocTypes', JSON.stringify(removedDocTypes));
+            }
 
             let response;
             if (editId) {
@@ -7690,10 +7924,13 @@ const ClientMasterForm = () => {
 
             if (response.data.success) {
                 toast({ title: editId ? "Updated" : "Success", description: editId ? "Client updated successfully" : "Client record stored successfully", status: "success", duration: 3000 });
-                setFormData({ clientName: '', contactPersonName: '', panCard: '', clientAddress: '', pincode: '', state: '', gstNo: '', msmeNo: '' });
+                resetPincodeLookup();
+                setFormData(EMPTY_CLIENT_FORM);
                 setContactNumbers(['']);
                 setEmails(['']);
-                setFiles({ gstCert: null, msmeCert: null });
+                setFiles(EMPTY_CLIENT_FILES);
+                setExistingDocs(EMPTY_CLIENT_FILES);
+                setRemovedDocTypes([]);
                 setEditId('');
                 fetchNextId();
                 fetchClients();
@@ -7705,23 +7942,138 @@ const ClientMasterForm = () => {
         }
     };
 
-    const FileUploadButton = ({ label, field, icon }) => (
-        <FormControl>
-            <FormLabel fontWeight="bold" fontSize="xs">{label}</FormLabel>
-            <Box
-                p={4} border="2px dashed" borderColor={files[field] ? "green.200" : "orange.200"}
-                borderRadius="xl" bg={files[field] ? "green.50" : "orange.50"} textAlign="center" cursor="pointer"
-                onClick={() => document.getElementById(`${field}-client-upload`).click()}
-                _hover={{ bg: "orange.100", borderColor: "orange.400" }}
-            >
-                <input type="file" id={`${field}-client-upload`} hidden onChange={(e) => handleFileChange(e, field)} accept="image/*,.pdf" />
-                <Icon as={icon || FaCloudUploadAlt} w={6} h={6} color="orange.500" mb={1} />
-                <Text fontSize="xs" fontWeight="bold" color="orange.700" noOfLines={1}>
-                    {files[field] ? files[field].name : `Upload ${label}`}
-                </Text>
-            </Box>
-        </FormControl>
-    );
+    const FileUploadButton = ({ label, field, icon }) => {
+        const hasExisting = existingDocs && existingDocs[field] && existingDocs[field].url;
+        const newFile = files[field];
+        const isExistingPdf = hasExisting && existingDocs[field].name?.toLowerCase().endsWith('.pdf');
+        const isNewPdf = newFile && newFile.name?.toLowerCase().endsWith('.pdf');
+
+        return (
+            <FormControl>
+                <FormLabel fontWeight="600" fontSize="xs" color="gray.700" mb={1} noOfLines={1}>{label}</FormLabel>
+                <VStack align="stretch" spacing={1.5}>
+                    <Box
+                        h="36px"
+                        px={2.5}
+                        border="1px dashed"
+                        borderColor={newFile ? "orange.400" : hasExisting ? "green.400" : "orange.300"}
+                        borderRadius="md"
+                        bg={newFile ? "orange.50" : hasExisting ? "green.50" : "white"}
+                        display="flex"
+                        alignItems="center"
+                        justifyContent="center"
+                        cursor="pointer"
+                        onClick={() => document.getElementById(`${field}-client-upload`).click()}
+                        _hover={{ bg: "orange.50", borderColor: "orange.500" }}
+                        transition="all 0.15s"
+                    >
+                        <input type="file" id={`${field}-client-upload`} hidden onChange={(e) => handleFileChange(e, field)} accept="image/*,.pdf" />
+                        <HStack spacing={1.5} justify="center" maxW="full">
+                            <Icon as={icon || FaCloudUploadAlt} w={3.5} h={3.5} color={newFile ? "orange.500" : hasExisting ? "green.600" : "orange.500"} flexShrink={0} />
+                            <Text fontSize="xs" fontWeight="600" color={newFile ? "orange.700" : hasExisting ? "green.700" : "gray.600"} noOfLines={1}>
+                                {newFile ? newFile.name : hasExisting ? `Replace ${label}` : `Upload ${label}`}
+                            </Text>
+                        </HStack>
+                    </Box>
+
+                    {newFile && (
+                        <Box
+                            px={2}
+                            py={1}
+                            bg="orange.50"
+                            borderRadius="md"
+                            border="1px solid"
+                            borderColor="orange.200"
+                            display="flex"
+                            alignItems="center"
+                            justifyContent="space-between"
+                            gap={1}
+                        >
+                            <HStack spacing={1.5} minW={0}>
+                                <Icon as={isNewPdf ? FaFilePdf : FaFileImage} color={isNewPdf ? "red.500" : "blue.500"} fontSize="xs" flexShrink={0} />
+                                <Text fontSize="2xs" fontWeight="500" color="orange.800" isTruncated maxW="140px">
+                                    {newFile.name}
+                                </Text>
+                            </HStack>
+                            <IconButton
+                                aria-label={`Remove selected ${label}`}
+                                title="Remove selected file"
+                                size="xs"
+                                colorScheme="red"
+                                variant="ghost"
+                                h="20px"
+                                w="20px"
+                                minW="20px"
+                                p={0}
+                                icon={<FaTrash size="10px" />}
+                                onClick={(e) => {
+                                    e.stopPropagation();
+                                    removeNewClientFile(field);
+                                }}
+                            />
+                        </Box>
+                    )}
+
+                    {hasExisting && !newFile && (
+                        <Box
+                            px={2}
+                            py={1}
+                            bg="white"
+                            borderRadius="md"
+                            border="1px solid"
+                            borderColor="gray.200"
+                            display="flex"
+                            alignItems="center"
+                            justifyContent="space-between"
+                            gap={1}
+                        >
+                            <HStack spacing={1.5} minW={0}>
+                                <Icon as={isExistingPdf ? FaFilePdf : FaFileImage} color={isExistingPdf ? "red.500" : "blue.500"} fontSize="xs" flexShrink={0} />
+                                <Text fontSize="2xs" fontWeight="500" color="gray.700" isTruncated maxW="100px">
+                                    {existingDocs[field].name || label}
+                                </Text>
+                            </HStack>
+                            <HStack spacing={1} flexShrink={0}>
+                                <Button
+                                    size="xs"
+                                    colorScheme="gray"
+                                    variant="outline"
+                                    h="20px"
+                                    px={1.5}
+                                    fontSize="2xs"
+                                    borderRadius="md"
+                                    leftIcon={<Icon as={FaEye} fontSize="10px" />}
+                                    onClick={(e) => {
+                                        e.stopPropagation();
+                                        const docUrl = getFileUrl(existingDocs[field].url);
+                                        if (docUrl) window.open(docUrl, '_blank', 'noopener,noreferrer');
+                                    }}
+                                >
+                                    View
+                                </Button>
+                                <IconButton
+                                    aria-label={`Delete ${label}`}
+                                    title="Delete document"
+                                    size="xs"
+                                    colorScheme="red"
+                                    variant="ghost"
+                                    h="20px"
+                                    w="20px"
+                                    minW="20px"
+                                    p={0}
+                                    icon={<FaTrash size="10px" />}
+                                    onClick={(e) => {
+                                        e.stopPropagation();
+                                        removeExistingClientDoc(field);
+                                    }}
+                                />
+                            </HStack>
+                        </Box>
+                    )}
+                </VStack>
+            </FormControl>
+        );
+    };
 
     return (
         <Box py={{ base: 4, md: 8 }} bg="gray.100" minH="100vh">
@@ -7795,13 +8147,13 @@ const ClientMasterForm = () => {
                             <TabPanels>
                                 <TabPanel p={0}>
                                     <form onSubmit={handleSubmit} onKeyDown={(e) => { if (e.key === 'Enter') e.preventDefault(); }}>
-                                        <HStack justify="space-between" align="flex-start" mb={4} wrap="wrap" gap={2}>
+                                        <HStack justify="space-between" align="flex-start" mb={4} wrap="wrap" gap={3}>
                                             <VStack align="start" spacing={0.5}>
                                                 <Heading size="sm" color="gray.700">Client Details</Heading>
-                                                <Text fontSize="xs" color="gray.500">Fill in the basic client information (ID auto-assigned A=100000, B=200000, ...)</Text>
+                                                <Text fontSize="xs" color="gray.500">Fill in the basic client information (ID auto-assigned A=000001, B=200001, C=300001, ...)</Text>
                                             </VStack>
-                                            <VStack align="end" spacing={1}>
-                                                <HStack bg="orange.50" p={2} borderRadius="xl" border="1px dashed" borderColor="orange.300">
+                                            <VStack align={{ base: "stretch", sm: "end" }} spacing={2} w={{ base: "full", sm: "auto" }} minW={{ sm: "260px" }}>
+                                                <HStack bg="orange.50" p={2} borderRadius="xl" border="1px dashed" borderColor="orange.300" justify="center">
                                                     <Icon as={FaFingerprint} color="orange.500" />
                                                     <Text fontSize="xs" fontWeight="bold" color="orange.700">
                                                         Ref: {nextId || 'Enter Client Name'}
@@ -7812,6 +8164,22 @@ const ClientMasterForm = () => {
                                                         Folder: {formatClientFolderPreview(nextId, formData.clientName)}
                                                     </Text>
                                                 )}
+                                                <FormControl maxW={{ sm: "260px" }}>
+                                                    <FormLabel fontWeight="bold" fontSize="xs" mb={1} color="gray.600">Group</FormLabel>
+                                                    <HStack bg="gray.50" p={1} borderRadius="xl" border="1px solid" borderColor="gray.200">
+                                                        <Icon as={FaLayerGroup} ml={2.5} color="orange.500" boxSize={3.5} />
+                                                        <Input
+                                                            name="clientGroup"
+                                                            variant="unstyled"
+                                                            px={2}
+                                                            py={1.5}
+                                                            fontSize="sm"
+                                                            placeholder="Enter Group"
+                                                            value={formData.clientGroup || ''}
+                                                            onChange={handleChange}
+                                                        />
+                                                    </HStack>
+                                                </FormControl>
                                             </VStack>
                                         </HStack>
 
@@ -7865,12 +8233,35 @@ const ClientMasterForm = () => {
                                                 </HStack>
                                             </FormControl>
 
-                                            <SimpleGrid columns={{ base: 1, md: 2 }} spacing={6}>
+                                            <SimpleGrid columns={{ base: 1, md: 3 }} spacing={6}>
                                                 <FormControl>
                                                     <FormLabel fontWeight="bold" fontSize="sm">Pincode</FormLabel>
                                                     <HStack bg="gray.50" p={1} borderRadius="xl" border="1px solid" borderColor="gray.200">
                                                         <Icon as={FaMapMarkerAlt} ml={3} color="orange.500" />
-                                                        <Input name="pincode" variant="unstyled" p={2} placeholder="380015" value={formData.pincode || ''} onChange={handleChange} />
+                                                        <Input
+                                                            name="pincode"
+                                                            variant="unstyled"
+                                                            p={2}
+                                                            maxLength={6}
+                                                            inputMode="numeric"
+                                                            placeholder="380015"
+                                                            value={formData.pincode || ''}
+                                                            onChange={handleChange}
+                                                        />
+                                                        {pincodeLoading && <Spinner size="xs" color="orange.500" mr={3} />}
+                                                    </HStack>
+                                                    {pincodeLoading && (
+                                                        <Text fontSize="xs" color="orange.600" mt={1}>Fetching district...</Text>
+                                                    )}
+                                                    {!pincodeLoading && pincodeError && (
+                                                        <Text fontSize="xs" color="red.500" mt={1}>{pincodeError}</Text>
+                                                    )}
+                                                </FormControl>
+                                                <FormControl>
+                                                    <FormLabel fontWeight="bold" fontSize="sm">District</FormLabel>
+                                                    <HStack bg="gray.50" p={1} borderRadius="xl" border="1px solid" borderColor="gray.200">
+                                                        <Icon as={FaMapMarkedAlt} ml={3} color="orange.500" />
+                                                        <Input name="district" variant="unstyled" p={2} placeholder="Ahmedabad" value={formData.district || ''} onChange={handleChange} />
                                                     </HStack>
                                                 </FormControl>
                                                 <FormControl>
@@ -7881,25 +8272,6 @@ const ClientMasterForm = () => {
                                                     </HStack>
                                                 </FormControl>
                                             </SimpleGrid>
-
-                                            <Divider />
-
-                                            <SimpleGrid columns={{ base: 1, md: 3 }} spacing={6}>
-                                                <FormControl>
-                                                    <FormLabel fontWeight="bold" fontSize="sm">GST Number</FormLabel>
-                                                    <Input name="gstNo" placeholder="24AAAAA0000A1Z5" value={formData.gstNo || ''} onChange={handleChange} borderRadius="xl" size="md" />
-                                                </FormControl>
-                                                <FormControl>
-                                                    <FormLabel fontWeight="bold" fontSize="sm">PAN Card</FormLabel>
-                                                    <Input name="panCard" placeholder="ABCDE1234F" value={formData.panCard || ''} onChange={handleChange} borderRadius="xl" size="md" />
-                                                </FormControl>
-                                                <FormControl>
-                                                    <FormLabel fontWeight="bold" fontSize="sm">MSME Number</FormLabel>
-                                                    <Input name="msmeNo" placeholder="UDYAM-XX-00-0000000" value={formData.msmeNo || ''} onChange={handleChange} borderRadius="xl" size="md" />
-                                                </FormControl>
-                                            </SimpleGrid>
-
-                                            <Divider />
 
                                             <Box bg="orange.50" p={4} borderRadius="xl" border="1px solid" borderColor="orange.200">
                                                 <FormLabel fontWeight="bold" fontSize="sm" color="orange.800">Primary Contact Person</FormLabel>
@@ -7917,10 +8289,221 @@ const ClientMasterForm = () => {
                                                 </SimpleGrid>
                                             </Box>
 
-                                            <SimpleGrid columns={{ base: 1, md: 2 }} spacing={4}>
-                                                <FileUploadButton label="GST Certificate (PDF/Image)" field="gstCert" icon={FaFileAlt} />
-                                                <FileUploadButton label="MSME Certificate (PDF/Image)" field="msmeCert" icon={FaFileAlt} />
-                                            </SimpleGrid>
+                                            <Divider />
+
+                                            <Box>
+                                                <Text fontSize="xs" fontWeight="700" color="gray.700" mb={3}>
+                                                    Statutory Documents (Enter Number &amp; Upload Certificate):
+                                                </Text>
+                                                <SimpleGrid columns={{ base: 1, md: 3 }} spacing={4}>
+                                                    <Box p={3} bg="gray.50" borderRadius="xl" border="1px solid" borderColor="gray.200">
+                                                        <FormLabel fontSize="xs" fontWeight="700" color="gray.700" mb={1}>
+                                                            GST Number
+                                                        </FormLabel>
+                                                        <Input
+                                                            name="gstNo"
+                                                            size="sm"
+                                                            h="36px"
+                                                            borderRadius="md"
+                                                            bg="white"
+                                                            borderColor="gray.300"
+                                                            placeholder="24AAAAA0000A1Z5"
+                                                            value={formData.gstNo || ''}
+                                                            onChange={handleChange}
+                                                            textTransform="uppercase"
+                                                            maxLength={15}
+                                                            mb={2.5}
+                                                        />
+                                                        <FileUploadButton label="GST File (PDF/Image)" field="gstCert" icon={FaFileAlt} />
+                                                    </Box>
+
+                                                    <Box p={3} bg="gray.50" borderRadius="xl" border="1px solid" borderColor="gray.200">
+                                                        <FormLabel fontSize="xs" fontWeight="700" color="gray.700" mb={1}>
+                                                            PAN Card No.
+                                                        </FormLabel>
+                                                        <Input
+                                                            name="panCard"
+                                                            size="sm"
+                                                            h="36px"
+                                                            borderRadius="md"
+                                                            bg="white"
+                                                            borderColor="gray.300"
+                                                            placeholder="ABCDE1234F"
+                                                            value={formData.panCard || ''}
+                                                            onChange={handleChange}
+                                                            textTransform="uppercase"
+                                                            maxLength={10}
+                                                            mb={2.5}
+                                                        />
+                                                        <FileUploadButton label="PAN File (PDF/Image)" field="panCert" icon={FaIdCard} />
+                                                    </Box>
+
+                                                    <Box p={3} bg="gray.50" borderRadius="xl" border="1px solid" borderColor="gray.200">
+                                                        <FormLabel fontSize="xs" fontWeight="700" color="gray.700" mb={1}>
+                                                            MSME Number
+                                                        </FormLabel>
+                                                        <Input
+                                                            name="msmeNo"
+                                                            size="sm"
+                                                            h="36px"
+                                                            borderRadius="md"
+                                                            bg="white"
+                                                            borderColor="gray.300"
+                                                            placeholder="UDYAM-XX-00-0000000"
+                                                            value={formData.msmeNo || ''}
+                                                            onChange={handleChange}
+                                                            textTransform="uppercase"
+                                                            mb={2.5}
+                                                        />
+                                                        <FileUploadButton label="MSME File (PDF/Image)" field="msmeCert" icon={FaFileAlt} />
+                                                    </Box>
+                                                </SimpleGrid>
+                                            </Box>
+
+                                            <Divider />
+
+                                            <Box bg="gray.50" p={4} borderRadius="xl" border="1px solid" borderColor="gray.200">
+                                                <HStack spacing={2} mb={3}>
+                                                    <Icon as={FaMoneyBillWave} color="orange.500" />
+                                                    <Text fontSize="xs" fontWeight="700" color="gray.700" textTransform="uppercase" letterSpacing="wide">
+                                                        Bank Details
+                                                    </Text>
+                                                </HStack>
+                                                <SimpleGrid columns={{ base: 1, md: 2, lg: 4 }} spacing={4}>
+                                                    <FormControl>
+                                                        <FormLabel fontWeight="bold" fontSize="xs" color="gray.700" mb={1}>Account Number</FormLabel>
+                                                        <Input
+                                                            name="accountNumber"
+                                                            size="sm"
+                                                            h="38px"
+                                                            borderRadius="lg"
+                                                            bg="white"
+                                                            borderColor="gray.300"
+                                                            fontFamily="monospace"
+                                                            placeholder="Account Number"
+                                                            value={formData.accountNumber || ''}
+                                                            onChange={handleChange}
+                                                        />
+                                                    </FormControl>
+                                                    <FormControl>
+                                                        <FormLabel fontWeight="bold" fontSize="xs" color="gray.700" mb={1}>Account Holder Name</FormLabel>
+                                                        <Input
+                                                            name="accountHolderName"
+                                                            size="sm"
+                                                            h="38px"
+                                                            borderRadius="lg"
+                                                            bg="white"
+                                                            borderColor="gray.300"
+                                                            placeholder="Account Holder Name"
+                                                            value={formData.accountHolderName || ''}
+                                                            onChange={handleChange}
+                                                        />
+                                                    </FormControl>
+                                                    <FormControl>
+                                                        <FormLabel fontWeight="bold" fontSize="xs" color="gray.700" mb={1}>IFSC Code</FormLabel>
+                                                        <HStack bg="white" px={2} borderRadius="lg" border="1px solid" borderColor="gray.300" h="38px">
+                                                            <Input
+                                                                name="ifscCode"
+                                                                variant="unstyled"
+                                                                size="sm"
+                                                                fontFamily="monospace"
+                                                                textTransform="uppercase"
+                                                                maxLength={11}
+                                                                placeholder="HDFC0001234"
+                                                                value={formData.ifscCode || ''}
+                                                                onChange={handleChange}
+                                                            />
+                                                            {ifscLoading && <Spinner size="xs" color="orange.500" />}
+                                                        </HStack>
+                                                        {ifscLoading && (
+                                                            <Text fontSize="xs" color="orange.600" mt={1}>Fetching bank details...</Text>
+                                                        )}
+                                                        {!ifscLoading && ifscInfo && (
+                                                            <Text fontSize="xs" color="green.600" mt={1}>{ifscInfo}</Text>
+                                                        )}
+                                                        {!ifscLoading && ifscError && (
+                                                            <Text fontSize="xs" color="red.500" mt={1}>{ifscError}</Text>
+                                                        )}
+                                                    </FormControl>
+                                                    <FormControl>
+                                                        <FormLabel fontWeight="bold" fontSize="xs" color="gray.700" mb={1}>Bank Name</FormLabel>
+                                                        <Input
+                                                            name="bankName"
+                                                            size="sm"
+                                                            h="38px"
+                                                            borderRadius="lg"
+                                                            bg="white"
+                                                            borderColor="gray.300"
+                                                            placeholder="Auto-fetched from IFSC"
+                                                            value={formData.bankName || ''}
+                                                            onChange={handleChange}
+                                                        />
+                                                    </FormControl>
+                                                </SimpleGrid>
+
+                                                <SimpleGrid columns={{ base: 1, md: 3 }} spacing={4} mt={4} alignItems="flex-start">
+                                                    <FormControl gridColumn={{ md: 'span 2' }}>
+                                                        <FormLabel fontWeight="bold" fontSize="xs" color="gray.700" mb={1}>Bank Address</FormLabel>
+                                                        <Input
+                                                            name="bankAddress"
+                                                            size="sm"
+                                                            h="36px"
+                                                            borderRadius="lg"
+                                                            bg="white"
+                                                            borderColor="gray.300"
+                                                            placeholder="Auto-filled branch & bank address from IFSC"
+                                                            value={formData.bankAddress || ''}
+                                                            onChange={handleChange}
+                                                        />
+                                                    </FormControl>
+                                                    <FileUploadButton label="Bank Photo / Cheque (PDF/Image)" field="bankPhoto" icon={FaFileImage} />
+                                                </SimpleGrid>
+                                            </Box>
+
+                                            <Box bg="blue.50" p={4} borderRadius="xl" border="1px solid" borderColor="blue.200">
+                                                <HStack justify="space-between" mb={3} wrap="wrap" gap={2}>
+                                                    <Text fontSize="xs" fontWeight="700" color="blue.800" textTransform="uppercase" letterSpacing="wide">
+                                                        Opening Balance
+                                                    </Text>
+                                                    <Text fontSize="11px" color="blue.600">
+                                                        Dr = Receivable (to collect) • Cr = Advance / Credit
+                                                    </Text>
+                                                </HStack>
+                                                <SimpleGrid columns={{ base: 1, md: 2 }} spacing={4}>
+                                                    <FormControl>
+                                                        <FormLabel fontWeight="bold" fontSize="xs" color="gray.700" mb={1}>Dr / Cr</FormLabel>
+                                                        <Input
+                                                            name="openingBalanceType"
+                                                            size="sm"
+                                                            h="38px"
+                                                            borderRadius="lg"
+                                                            bg="white"
+                                                            borderColor="blue.200"
+                                                            placeholder="Dr or Cr"
+                                                            maxLength={10}
+                                                            value={formData.openingBalanceType || ''}
+                                                            onChange={handleChange}
+                                                        />
+                                                    </FormControl>
+                                                    <FormControl>
+                                                        <FormLabel fontWeight="bold" fontSize="xs" color="gray.700" mb={1}>Opening Balance Amount (₹)</FormLabel>
+                                                        <Input
+                                                            name="openingBalanceAmount"
+                                                            type="number"
+                                                            min="0"
+                                                            step="0.01"
+                                                            size="sm"
+                                                            h="38px"
+                                                            borderRadius="lg"
+                                                            bg="white"
+                                                            borderColor="blue.200"
+                                                            placeholder="0.00"
+                                                            value={formData.openingBalanceAmount || ''}
+                                                            onChange={handleChange}
+                                                        />
+                                                    </FormControl>
+                                                </SimpleGrid>
+                                            </Box>
 
                                             <Button
                                                 size="lg"
@@ -7980,8 +8563,10 @@ const ClientMasterForm = () => {
                                                             <Tr>
                                                                 <Th fontSize="10px" fontWeight="black" color="gray.600">ID</Th>
                                                                 <Th fontSize="10px" fontWeight="black" color="gray.600">CLIENT NAME</Th>
+                                                                <Th fontSize="10px" fontWeight="black" color="gray.600">GROUP</Th>
                                                                 <Th fontSize="10px" fontWeight="black" color="gray.600">CONTACT PERSON</Th>
                                                                 <Th fontSize="10px" fontWeight="black" color="gray.600">PHONE</Th>
+                                                                <Th fontSize="10px" fontWeight="black" color="gray.600">DISTRICT</Th>
                                                                 <Th fontSize="10px" fontWeight="black" color="gray.600">GST NO</Th>
                                                                 <Th fontSize="10px" fontWeight="black" color="gray.600" textAlign="center">ACTIONS</Th>
                                                             </Tr>
@@ -7991,8 +8576,16 @@ const ClientMasterForm = () => {
                                                                 <Tr key={c._id} bg={idx % 2 === 0 ? "white" : "gray.50"} _hover={{ bg: "orange.50" }} transition="background 0.2s">
                                                                     <Td fontWeight="bold" color="orange.600" fontSize="xs">{c.clientId}</Td>
                                                                     <Td fontWeight="bold" fontSize="xs" color="gray.800">{c.clientName}</Td>
+                                                                    <Td fontSize="xs" color="gray.700">
+                                                                        {c.clientGroup ? (
+                                                                            <Badge colorScheme="purple" variant="subtle" borderRadius="md" fontSize="9px">
+                                                                                {c.clientGroup}
+                                                                            </Badge>
+                                                                        ) : <Text fontSize="10px" color="gray.400">—</Text>}
+                                                                    </Td>
                                                                     <Td fontSize="xs" color="gray.700">{c.contactPersonName || c.contactPerson?.name || '—'}</Td>
                                                                     <Td fontSize="xs" fontWeight="medium">{c.contactPersonPhone || c.contactPerson?.phone || (c.contactNumbers && c.contactNumbers[0]) || '—'}</Td>
+                                                                    <Td fontSize="xs" color="gray.700">{c.district || '—'}</Td>
                                                                     <Td>
                                                                         {c.gstNo ? (
                                                                             <Badge colorScheme="blue" variant="subtle" borderRadius="md" fontSize="9px">
@@ -8026,9 +8619,16 @@ const ClientMasterForm = () => {
                                                                     </Box>
                                                                     <Box flex={1} minW={0}>
                                                                         <Text fontWeight="black" fontSize="sm" color="gray.800" isTruncated>{c.clientName}</Text>
-                                                                        <Badge colorScheme="orange" fontSize="9px" borderRadius="md" px={1.5}>
-                                                                            {c.clientId}
-                                                                        </Badge>
+                                                                        <HStack spacing={1.5} mt={0.5} wrap="wrap">
+                                                                            <Badge colorScheme="orange" fontSize="9px" borderRadius="md" px={1.5}>
+                                                                                {c.clientId}
+                                                                            </Badge>
+                                                                            {c.clientGroup && (
+                                                                                <Badge colorScheme="purple" variant="subtle" fontSize="9px" borderRadius="md" px={1.5}>
+                                                                                    {c.clientGroup}
+                                                                                </Badge>
+                                                                            )}
+                                                                        </HStack>
                                                                     </Box>
                                                                 </HStack>
 
@@ -8038,6 +8638,12 @@ const ClientMasterForm = () => {
                                                                             <Text color="gray.500">Contact:</Text>
                                                                             <Text fontWeight="bold" color="gray.800" isTruncated maxW="150px">{c.contactPersonName || c.contactPerson?.name || '—'}</Text>
                                                                         </HStack>
+                                                                        {c.district && (
+                                                                            <HStack fontSize="xs" justify="space-between">
+                                                                                <Text color="gray.500">District:</Text>
+                                                                                <Text fontWeight="bold" color="gray.700" isTruncated maxW="150px">{c.district}</Text>
+                                                                            </HStack>
+                                                                        )}
                                                                         {phone && (
                                                                             <HStack fontSize="xs" justify="space-between">
                                                                                 <Text color="gray.500">Phone:</Text>
@@ -8094,7 +8700,7 @@ const ClientMasterForm = () => {
                                     <VStack align="start" spacing={0}>
                                         <Heading size="md">{viewClient?.clientName}</Heading>
                                         <Text fontSize="xs" opacity={0.85}>
-                                            {viewClient?.clientId} • {viewClient?.folderName || 'Enterprise Client'}
+                                            {viewClient?.clientId} • {viewClient?.clientGroup ? `Group: ${viewClient.clientGroup} • ` : ''}{viewClient?.folderName || 'Enterprise Client'}
                                         </Text>
                                     </VStack>
                                 </HStack>
@@ -8136,11 +8742,36 @@ const ClientMasterForm = () => {
                                         <Text fontSize="10px" fontWeight="black" color="green.600" textTransform="uppercase" mb={2}>Location Details</Text>
                                         <VStack align="start" spacing={1.5}>
                                             <Text fontSize="xs" color="gray.800">{viewClient.clientAddress || 'Address not specified'}</Text>
-                                            <HStack spacing={4} pt={1}>
+                                            <HStack spacing={4} pt={1} wrap="wrap">
                                                 <Text fontSize="xs" color="gray.600">Pincode: <strong>{viewClient.pincode || 'N/A'}</strong></Text>
+                                                <Text fontSize="xs" color="gray.600">District: <strong>{viewClient.district || 'N/A'}</strong></Text>
                                                 <Text fontSize="xs" color="gray.600">State: <strong>{viewClient.state || 'N/A'}</strong></Text>
                                             </HStack>
                                         </VStack>
+                                    </Box>
+
+                                    <Box w="full" bg="teal.50" p={4} borderRadius="2xl" border="1px solid" borderColor="teal.100">
+                                        <Text fontSize="10px" fontWeight="black" color="teal.600" textTransform="uppercase" mb={2}>Bank Details</Text>
+                                        <VStack align="start" spacing={2}>
+                                            <HStack justify="space-between" w="full"><Text fontSize="xs" color="gray.600">Account Holder:</Text><Text fontSize="xs" fontWeight="bold">{viewClient.bankDetails?.accountHolderName || 'N/A'}</Text></HStack>
+                                            <HStack justify="space-between" w="full"><Text fontSize="xs" color="gray.600">Account No:</Text><Text fontSize="xs" fontWeight="bold" fontFamily="monospace">{viewClient.bankDetails?.accountNumber || 'N/A'}</Text></HStack>
+                                            <HStack justify="space-between" w="full"><Text fontSize="xs" color="gray.600">IFSC Code:</Text><Text fontSize="xs" fontWeight="bold" fontFamily="monospace">{viewClient.bankDetails?.ifscCode || 'N/A'}</Text></HStack>
+                                            <HStack justify="space-between" w="full"><Text fontSize="xs" color="gray.600">Bank Name:</Text><Text fontSize="xs" fontWeight="bold">{viewClient.bankDetails?.bankName || 'N/A'}</Text></HStack>
+                                            <Box w="full">
+                                                <Text fontSize="xs" color="gray.600">Bank Address:</Text>
+                                                <Text fontSize="xs" fontWeight="semibold" color="gray.800">{viewClient.bankDetails?.bankAddress || 'N/A'}</Text>
+                                            </Box>
+                                        </VStack>
+                                    </Box>
+
+                                    <Box w="full" bg="cyan.50" p={4} borderRadius="2xl" border="1px solid" borderColor="cyan.100">
+                                        <Text fontSize="10px" fontWeight="black" color="cyan.700" textTransform="uppercase" mb={2}>Opening Balance</Text>
+                                        <HStack justify="space-between" w="full">
+                                            <Text fontSize="xs" color="gray.600">Balance{viewClient.openingBalance?.type ? ` (${viewClient.openingBalance.type})` : ''}:</Text>
+                                            <Badge colorScheme={String(viewClient.openingBalance?.type || '').toLowerCase() === 'cr' ? 'green' : 'orange'} fontSize="xs" borderRadius="md" px={2} py={0.5}>
+                                                ₹{Number(viewClient.openingBalance?.amount || 0).toLocaleString('en-IN')}{viewClient.openingBalance?.type ? ` ${viewClient.openingBalance.type}` : ''}
+                                            </Badge>
+                                        </HStack>
                                     </Box>
                                 </VStack>
 
