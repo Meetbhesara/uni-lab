@@ -12,15 +12,29 @@ const SEO = ({
   ogTitle,
   ogDescription,
   ogImage = 'https://uecivil.com/pwa-512x512.png',
+  geoRegion,
+  geoPlacename,
+  hreflang = 'en-IN',
   schema,
 }) => {
   const location = useLocation();
 
   useEffect(() => {
+    const pathname = (location.pathname || '/').toLowerCase();
+    const isNationalRoute =
+      pathname.startsWith('/products') ||
+      pathname.startsWith('/product') ||
+      pathname.startsWith('/guides') ||
+      pathname.startsWith('/unique-lab-instruments');
+
+    const resolvedGeoRegion = geoRegion || (isNationalRoute ? 'IN' : 'IN-GJ');
+    const resolvedGeoPlacename =
+      geoPlacename || (isNationalRoute ? 'India' : 'Ahmedabad, Gujarat, India');
+
     // 1. Update Title
     const finalTitle = title
       ? (title.toLowerCase().includes('uecivil') ? title : `${title} | uecivil.com`)
-      : 'Unique Engineering | Civil Lab Instruments & Survey Solutions Ahmedabad — uecivil.com';
+      : 'Unique Engineering | Civil Lab Instruments & Survey Solutions India — uecivil.com';
     document.title = finalTitle;
 
     // Helper to safely set or create meta tag
@@ -51,13 +65,18 @@ const SEO = ({
     setMeta('name', 'title', finalTitle);
     setMeta('property', 'og:title', ogTitle || finalTitle);
     setMeta('name', 'twitter:title', ogTitle || finalTitle);
+    setMeta('property', 'og:locale', 'en_IN');
 
     if (ogImage) {
       setMeta('property', 'og:image', ogImage);
       setMeta('name', 'twitter:image', ogImage);
     }
 
-    // 5. Canonical URL (Ensure exact self-referencing canonical for every route & query param)
+    // 5. Dynamic Geographic Meta (IN for national product/guide routes, IN-GJ for regional survey routes)
+    setMeta('name', 'geo.region', resolvedGeoRegion);
+    setMeta('name', 'geo.placename', resolvedGeoPlacename);
+
+    // 6. Canonical URL & hreflang (Ensure exact self-referencing canonical for every route & query param)
     const finalCanonical = canonical || `https://uecivil.com${location.pathname}${location.search || ''}`;
     let canonicalLink = document.querySelector('link[rel="canonical"]');
     if (!canonicalLink) {
@@ -66,13 +85,25 @@ const SEO = ({
       document.head.appendChild(canonicalLink);
     }
     canonicalLink.setAttribute('href', finalCanonical);
+
+    if (hreflang) {
+      let altLink = document.querySelector(`link[rel="alternate"][hreflang="${hreflang}"]`);
+      if (!altLink) {
+        altLink = document.createElement('link');
+        altLink.setAttribute('rel', 'alternate');
+        altLink.setAttribute('hreflang', hreflang);
+        document.head.appendChild(altLink);
+      }
+      altLink.setAttribute('href', finalCanonical);
+    }
+
     setMeta('property', 'og:url', finalCanonical);
     setMeta('name', 'twitter:url', finalCanonical);
 
     // Robots meta guarantee
     setMeta('name', 'robots', 'index, follow, max-snippet:-1, max-image-preview:large, max-video-preview:-1');
 
-    // 6. Optional Dynamic JSON-LD Schema
+    // 7. Optional Dynamic JSON-LD Schema
     let scriptTag = document.getElementById('dynamic-page-schema');
     if (schema) {
       if (!scriptTag) {
@@ -85,7 +116,7 @@ const SEO = ({
     } else if (scriptTag) {
       scriptTag.remove();
     }
-  }, [title, description, keywords, canonical, ogTitle, ogDescription, ogImage, schema, location.pathname, location.search]);
+  }, [title, description, keywords, canonical, ogTitle, ogDescription, ogImage, geoRegion, geoPlacename, hreflang, schema, location.pathname, location.search]);
 
   return null;
 };

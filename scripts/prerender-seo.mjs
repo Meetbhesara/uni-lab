@@ -299,10 +299,12 @@ ${renderFooterHtml()}`,
     // 4. Products Index (/products)
     pages.push({
         route: '/products',
-        title: 'Civil Engineering Lab Testing Instruments & Survey Equipment Ahmedabad | Unique Engineering',
+        title: 'Civil Engineering Lab Testing Instruments & Survey Equipment India | Unique Engineering',
         description:
-            'Unique Engineering (uecivil.com) — Supplier of Compression Testing Machines (CTM 2000kN/3000kN), Cube Moulds, Soil CBR & Direct Shear, Bitumen Penetrometers, Sokkia Auto Levels & Total Stations.',
+            'Unique Engineering (uecivil.com) — PAN-India manufacturer & supplier of Compression Testing Machines (CTM 2000kN/3000kN), Cube Moulds, Soil CBR & Direct Shear, Bitumen Penetrometers, Sokkia Auto Levels & Total Stations delivered across Delhi NCR, Mumbai, Pune, Bengaluru, Chennai, Hyderabad, Kolkata & Ahmedabad.',
         canonical: `${COMPANY_ENTITY.domain}/products`,
+        geoRegion: 'IN',
+        geoPlacename: 'India',
         schema: {
             '@context': 'https://schema.org',
             '@graph': [
@@ -315,8 +317,12 @@ ${renderFooterHtml()}`,
                 },
                 {
                     '@type': 'CollectionPage',
-                    name: 'Civil Lab Testing Equipment Catalog — Unique Engineering',
+                    name: 'Civil Lab Testing Equipment Catalog India — Unique Engineering',
                     url: `${COMPANY_ENTITY.domain}/products`,
+                    areaServed: {
+                        '@type': 'Country',
+                        name: 'India',
+                    },
                 },
                 {
                     '@type': 'FAQPage',
@@ -331,7 +337,11 @@ ${renderFooterHtml()}`,
         bodyHtml: `
 ${renderNavHtml()}
 <main>
-  <h1>Civil Lab Testing Instruments &amp; Survey Equipment</h1>
+  <h1>Civil Lab Testing Instruments &amp; Survey Equipment — India</h1>
+  <section>
+    <h2>PAN-India Supply &amp; IS / BS / ASTM Standards Compliance</h2>
+    <p>Unique Engineering manufactures and supplies certified civil testing instruments across Delhi NCR, Mumbai, Pune, Bengaluru, Chennai, Hyderabad, Kolkata, Ahmedabad, and all states in India with GST invoicing, manufacturer warranty, and optional NABL calibration certificates.</p>
+  </section>
   <table>
     <thead><tr><th>Testing Category</th><th>Key Equipment</th><th>Standards</th><th>Applications</th></tr></thead>
     <tbody>
@@ -443,10 +453,22 @@ const injectRouteHtml = (baseHtml, page) => {
     html = html.replace(/<meta name="twitter:title" content="[^"]*"\s*\/?>/i, `<meta name="twitter:title" content="${esc(page.title)}" />`);
     html = html.replace(/<meta name="twitter:description" content="[^"]*"\s*\/?>/i, `<meta name="twitter:description" content="${esc(page.description)}" />`);
 
-    // 4. Inject route canonical link
+    // 4. Inject route canonical link, hreflang, and route-aware geo tags
+    const isNational = page.route.startsWith('/products') || page.route.startsWith('/guides');
+    const resolvedGeoRegion = page.geoRegion || (isNational ? 'IN' : 'IN-GJ');
+    const resolvedGeoPlacename = page.geoPlacename || (isNational ? 'India' : 'Ahmedabad, Gujarat, India');
+
+    html = html.replace(
+        /<meta name="geo\.region" content="[^"]*"\s*\/?>/i,
+        `<meta name="geo.region" content="${esc(resolvedGeoRegion)}" />`
+    );
+    html = html.replace(
+        /<meta name="geo\.placename" content="[^"]*"\s*\/?>/i,
+        `<meta name="geo.placename" content="${esc(resolvedGeoPlacename)}" />`
+    );
     html = html.replace(
         '</head>',
-        `  <link rel="canonical" href="${esc(page.canonical)}" />\n  </head>`
+        `  <link rel="canonical" href="${esc(page.canonical)}" />\n    <link rel="alternate" hreflang="en-IN" href="${esc(page.canonical)}" />\n  </head>`
     );
 
     // 5. Replace JSON-LD block with route-specific JSON-LD

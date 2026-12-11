@@ -56,6 +56,5 @@ Host: https://uecivil.com
 # https://uecivil.com/llms.txt
 # https://uecivil.com/llms-full.txt
 
-# Sitemap Index (Live MongoDB auto-updated sitemap + static fallback)
+# Canonical Live MongoDB Sitemap (auto-updated whenever products change)
 Sitemap: https://uecivil.com/api/sitemap.xml
-Sitemap: https://uecivil.com/sitemap.xml

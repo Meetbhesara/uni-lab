@@ -3,8 +3,8 @@ import { useNavigate, useLocation, useParams, Link as RouterLink } from 'react-r
 import { Box, Container, Stack, Heading, Text, Button, Badge, Flex, useToast, IconButton, Image, Spinner, SimpleGrid, Input, InputGroup, InputLeftElement, Modal, ModalOverlay, ModalContent, ModalBody, ModalCloseButton, Divider, VStack, Progress, HStack, Table, Thead, Tbody, Tr, Th, Td, TableContainer, Accordion, AccordionItem, AccordionButton, AccordionPanel, AccordionIcon } from '@chakra-ui/react';
 import { useAuth } from '../context/AuthContext';
 import { useCart } from '../context/CartContext';
-import { FaShoppingCart, FaChevronLeft, FaChevronRight, FaTrash } from 'react-icons/fa';
-import { FiSettings, FiSearch, FiPlay, FiShare2, FiArrowRight } from 'react-icons/fi';
+import { FaShoppingCart, FaChevronLeft, FaChevronRight, FaTrash, FaTruck, FaCheckCircle } from 'react-icons/fa';
+import { FiSettings, FiSearch, FiPlay, FiShare2, FiArrowRight, FiShield } from 'react-icons/fi';
 import { motion, AnimatePresence } from 'framer-motion';
 import api from '../api/axios';
 import SEO from '../components/SEO';
@@ -22,44 +22,145 @@ export const PRODUCT_CATEGORIES = [
         slug: "cement-concrete",
         title: "Cement, Concrete & Aggregate",
         image: "/api/uploads/products/images/cat_cement.jpg",
-        seoKeywords: "cement testing equipment, compression testing machine, concrete cube mould, slump cone, aggregate testing apparatus ahmedabad"
+        seoKeywords: "cement testing equipment india, compression testing machine price india, concrete cube mould, slump cone, aggregate testing apparatus pan india"
     },
     {
         id: "SOIL TESTING EQUIPMENT",
         slug: "soil-testing",
         title: "Soil Testing Equipment",
         image: "/api/uploads/products/images/cat_soil.jpg",
-        seoKeywords: "soil testing equipment gujarat, direct shear apparatus, core cutter, cbr test machine, casagrande liquid limit device"
+        seoKeywords: "soil testing equipment india, direct shear apparatus price india, core cutter, cbr test machine, casagrande liquid limit device"
     },
     {
         id: "BITUMIN TESTING EQUPMENT",
         slug: "bitumen-testing",
         title: "Bitumen Testing Equipment",
         image: "/api/uploads/products/images/cat_bitumin.jpg",
-        seoKeywords: "bitumen testing equipment, ductility machine, bitumen penetrometer, softening point apparatus, marshall stability tester"
+        seoKeywords: "bitumen testing equipment india, ductility machine, bitumen penetrometer price india, softening point apparatus, marshall stability tester"
     },
     {
         id: "Construction Machinery",
         slug: "construction-machinery",
         title: "Construction Machinery",
         image: "/api/uploads/products/images/cat_construction.jpg",
-        seoKeywords: "construction machinery, laboratory concrete mixer, cube curing tank, sieve shaker machine, core cutting machine"
+        seoKeywords: "construction machinery india, laboratory concrete mixer, cube curing tank, sieve shaker machine, bar bending cutting machine india"
     },
     {
         id: "SURVEY & MEASURING INSTRUMENT",
         slug: "survey-instruments",
         title: "Survey & Measuring Instruments",
         image: "/api/uploads/products/images/cat_survey.jpg",
-        seoKeywords: "survey measuring instruments, total station ahmedabad, dgps rtk receiver, digital theodolite, auto level, leica sokkia topcon survey equipment"
+        seoKeywords: "survey measuring instruments india, total station price india, dgps rtk receiver, digital theodolite, auto level, leica sokkia topcon survey equipment india"
     },
     {
         id: "SAFETY PRODUCTS",
         slug: "safety-products",
         title: "Safety Products",
         image: "/api/uploads/products/images/cat_safety.jpg",
-        seoKeywords: "construction safety products, safety helmets, reflective jacket, safety shoes, site safety ppe"
+        seoKeywords: "construction safety products india, safety helmets, reflective jacket, safety shoes, site safety ppe supplier india"
     }
 ];
+
+const PAN_INDIA_CITIES = 'Delhi NCR, Mumbai, Pune, Bengaluru, Chennai, Hyderabad, Kolkata, Ahmedabad & across India';
+
+const STANDARD_MATCHERS = [
+    { pattern: /ctm|compression\s*testing|cube\s*mould|cube\s*curing|flexural|beam\s*mould|rebound\s*hammer|permeability/i, badges: ['IS:516', 'IS:14858', 'IS:10086', 'ASTM C39'] },
+    { pattern: /slump|flow\s*table|l\s*box|u\s*box|tamping|temping|vibrat/i, badges: ['IS:7320', 'IS:1199', 'IS:9103', 'ASTM C143'] },
+    { pattern: /vicat|le[\s-]*chatelier|le[\s-]*chtler/i, badges: ['IS:4031', 'IS:5513', 'IS:5514'] },
+    { pattern: /los\s*angeles|lose\s*angeles|abrasion|impact|impect|crushing|flakiness|elongation|sieve|seive|bulk\s*density/i, badges: ['IS:2386 (Parts 1–4)', 'IS:383', 'IS:460', 'BS:812'] },
+    { pattern: /cbr|proctor|direct\s*shear|consolidation|consoildation|liquid\s*limit|plastic\s*limit|core\s*cutter|sand\s*pouring|sandpouring|pycnometer|moisture\s*meter|ucs|auger|hydrometer|mud\s*balance/i, badges: ['IS:2720', 'IS:9259', 'ASTM D1883', 'ASTM D1557'] },
+    { pattern: /bitumen|penetrometer|penetro\s*meter|ductility|ring\s*and\s*ball|softening|marshall|viscosity|viscometer|ignition\s*oven|elastic\s*recovery|eleastic\s*recovery|extractor/i, badges: ['IS:1203', 'IS:1205', 'IS:1208', 'ASTM D5 / D36 / D6927'] },
+    { pattern: /auto\s*level|theodolite|thedolight|total\s*station|prism|prisem|pricem|staff|measuring\s*tape|mesuring\s*tape|cable\s*locator|rodo\s*meter|vernier|micrometer|depth\s*gauge/i, badges: ['Survey & Measuring Instrument'] },
+    { pattern: /helmet|safety|safty|gum\s*boot|gloves|barricade|first\s*aid/i, badges: ['Site Safety & PPE'] },
+];
+
+const CATEGORY_FALLBACK_STANDARDS = {
+    'CEMENT,CONCRETE & AGGREGAT TESTING EQUIPMENT': ['IS:516', 'IS:2386', 'IS:4031', 'ASTM C39'],
+    'SOIL TESTING EQUIPMENT': ['IS:2720', 'IS:9259', 'ASTM D1883'],
+    'BITUMIN TESTING EQUPMENT': ['IS:1203', 'IS:1205', 'IS:1208', 'ASTM D6927'],
+    'SURVEY & MEASURING INSTRUMENT': ['Precision Survey & Measuring'],
+    'Construction Machinery': ['Heavy-Duty Construction Use'],
+    'SAFETY PRODUCTS': ['Site Safety & PPE'],
+};
+
+const getProductStandards = (product) => {
+    if (!product) return ['IS / ASTM / BS Compliant'];
+    const haystack = `${product.name || ''} ${product.description || ''} ${(product.alternativeNames || []).join(' ')}`;
+    for (const entry of STANDARD_MATCHERS) {
+        if (entry.pattern.test(haystack)) {
+            return entry.badges;
+        }
+    }
+    return CATEGORY_FALLBACK_STANDARDS[product.category] || ['IS / ASTM / BS Compliant'];
+};
+
+const INDIA_SHIPPING_DETAILS = {
+    "@type": "OfferShippingDetails",
+    "shippingDestination": {
+        "@type": "DefinedRegion",
+        "addressCountry": "IN"
+    },
+    "deliveryTime": {
+        "@type": "ShippingDeliveryTime",
+        "handlingTime": {
+            "@type": "QuantitativeValue",
+            "minValue": 1,
+            "maxValue": 3,
+            "unitCode": "DAY"
+        },
+        "transitTime": {
+            "@type": "QuantitativeValue",
+            "minValue": 3,
+            "maxValue": 7,
+            "unitCode": "DAY"
+        }
+    }
+};
+
+const buildProductOfferSchema = (product, canonicalUrl) => {
+    const startPrice = Number(product?.sellingPriceStart) > 0 ? Number(product.sellingPriceStart) : 0;
+    const endPrice = Number(product?.sellingPriceEnd) > 0 ? Number(product.sellingPriceEnd) : 0;
+
+    const baseOffer = {
+        "url": canonicalUrl,
+        "availability": "https://schema.org/InStock",
+        "itemCondition": "https://schema.org/NewCondition",
+        "priceCurrency": "INR",
+        "areaServed": {
+            "@type": "Country",
+            "name": "India"
+        },
+        "shippingDetails": INDIA_SHIPPING_DETAILS,
+        "seller": {
+            "@type": "Organization",
+            "name": "Unique Engineering",
+            "url": "https://uecivil.com"
+        }
+    };
+
+    if (startPrice > 0 && endPrice > startPrice) {
+        return {
+            "@type": "AggregateOffer",
+            ...baseOffer,
+            "lowPrice": startPrice,
+            "highPrice": endPrice,
+            "offerCount": 1
+        };
+    }
+
+    if (startPrice > 0) {
+        return {
+            "@type": "Offer",
+            ...baseOffer,
+            "price": startPrice
+        };
+    }
+
+    return {
+        "@type": "Offer",
+        ...baseOffer
+    };
+};
 
 
 // Inject marquee keyframe once
@@ -800,40 +901,44 @@ const Products = () => {
     const pName = highlightProduct ? highlightProduct.name.trim() : '';
     const altNamesStr = altNames.length > 0 ? ` (${altNames.slice(0, 2).join(', ')})` : '';
     const altNamesTag = altNames.length > 0 ? ` [Also: ${altNames.join(', ')}]` : '';
+    const productStandards = highlightProduct ? getProductStandards(highlightProduct) : [];
+    const standardsText = productStandards.join(', ');
 
     const seoTitle = highlightProduct
-        ? `${pName}${altNamesStr} - Price, Manufacturer & Supplier Ahmedabad | Unique Engineering`
+        ? `${pName}${altNamesStr} - Price, Manufacturer & Supplier in India | Unique Engineering`
         : currentCategoryObj
-        ? `${currentCategoryObj.title} Manufacturer & Supplier Ahmedabad, Gujarat | Unique Engineering`
+        ? `${currentCategoryObj.title} Manufacturer & Supplier in India | Unique Engineering`
         : searchQuery
-        ? `Search: "${searchQuery}" | Civil Lab Equipment Ahmedabad — uecivil.com`
-        : `Civil Engineering Lab Testing Instruments & Survey Equipment Ahmedabad | Unique Engineering`;
+        ? `Search: "${searchQuery}" | Civil Lab Equipment India — uecivil.com`
+        : `Civil Engineering Lab Testing Instruments & Survey Equipment India | Unique Engineering`;
 
     const seoDescription = highlightProduct
-        ? `Buy ${pName}${altNamesTag} at best price from Unique Engineering, Ahmedabad. Certified IS/ASTM standards, warranty, calibration & PAN India delivery. Call +91 90991 60391 | uecivil.com`
+        ? `Buy ${pName}${altNamesTag} at best price across India (${PAN_INDIA_CITIES}) from Unique Engineering. Quality testing equipment with GST invoice, warranty & calibration support. Call +91 90991 60391 | uecivil.com`
         : currentCategoryObj
-        ? `Explore certified ${currentCategoryObj.title} from Unique Engineering, Ahmedabad. ISI/ASTM compliant civil lab testing equipment, CTM, moulds, direct shear, penetrometer. PAN India delivery. Call +91 90991 60391.`
-        : `Unique Engineering (uecivil.com) — Premier manufacturer & supplier of civil engineering testing instruments in Ahmedabad, Gujarat: CTM 2000kN, Cube Moulds, Soil, Bitumen, Auto Level & Survey Equipment. Call +91 90991 60391.`;
+        ? `Buy ${currentCategoryObj.title} across India (${PAN_INDIA_CITIES}) from Unique Engineering. Civil lab equipment with warranty, GST invoice & calibration support. Call +91 90991 60391.`
+        : `Unique Engineering (uecivil.com) — PAN-India manufacturer & supplier of civil engineering testing instruments: CTM 2000kN/3000kN, Cube Moulds, Soil, Bitumen, Auto Level & Survey Equipment delivered across ${PAN_INDIA_CITIES}. Call +91 90991 60391.`;
 
     const seoKeywords = highlightProduct
         ? [
             pName,
+            `${pName} price in india`,
             `${pName} price`,
-            `${pName} manufacturer`,
-            `${pName} supplier ahmedabad`,
-            `${pName} gujarat`,
-            `${pName} india`,
+            `${pName} manufacturer india`,
+            `${pName} supplier india`,
+            `${pName} delhi mumbai bangalore chennai hyderabad pune`,
+            `${pName} gujarat ahmedabad`,
             ...altNames,
+            ...productStandards,
             highlightProduct.category,
             'Unique Engineering',
             'Unique Lab Instruments',
             'uecivil',
-            'civil lab testing equipment ahmedabad',
+            'civil lab testing equipment india',
             'civil testing equipment price india'
           ].filter(Boolean).join(', ')
         : currentCategoryObj
-        ? `${currentCategoryObj.seoKeywords}, ${currentCategoryObj.title} manufacturer ahmedabad, uecivil, unique engineering`
-        : `civil lab instruments ahmedabad, concrete testing equipment, soil testing apparatus, bitumen testing machine, total station gujarat, uecivil, unique engineering`;
+        ? `${currentCategoryObj.seoKeywords}, ${currentCategoryObj.title} manufacturer india, ${currentCategoryObj.title} supplier india, pan india delivery, uecivil, unique engineering`
+        : `civil lab instruments india, concrete testing equipment india, soil testing apparatus india, bitumen testing machine india, total station india, uecivil, unique engineering`;
 
     const activeProductSlug = highlightProduct?.slug || highlightProduct?._id;
     const seoCanonical = highlightProduct
@@ -851,6 +956,7 @@ const Products = () => {
     const productSchema = useMemo(() => {
         if (highlightProduct) {
             const activeProductSlug = highlightProduct.slug || highlightProduct._id;
+            const prodCanonical = `https://uecivil.com/products/${activeProductSlug}`;
             let details = highlightProduct.details;
             if (typeof details === 'string') {
                 try { details = JSON.parse(details); } catch (e) {}
@@ -880,27 +986,48 @@ const Products = () => {
                     "@type": "ListItem",
                     "position": 4,
                     "name": highlightProduct.name.trim(),
-                    "item": `https://uecivil.com/products/${activeProductSlug}`
+                    "item": prodCanonical
                 });
             } else {
                 breadcrumbs.push({
                     "@type": "ListItem",
                     "position": 3,
                     "name": highlightProduct.name.trim(),
-                    "item": `https://uecivil.com/products/${activeProductSlug}`
+                    "item": prodCanonical
                 });
             }
+
+            const videoObjects = [
+                ...(highlightProduct.localVideos || []).filter(Boolean).map((vPath, idx) => ({
+                    "@type": "VideoObject",
+                    "name": `${highlightProduct.name.trim()} Demo Video ${idx + 1}`,
+                    "description": highlightProduct.description || `${highlightProduct.name.trim()} product demonstration by Unique Engineering, India`,
+                    "thumbnailUrl": seoOgImage,
+                    "contentUrl": getImageUrl(vPath),
+                    "uploadDate": highlightProduct.createdAt || new Date().toISOString()
+                })),
+                ...(highlightProduct.videoLinks || []).filter(v => v && v.trim()).map((vUrl, idx) => ({
+                    "@type": "VideoObject",
+                    "name": `${highlightProduct.name.trim()} Video ${idx + 1}`,
+                    "description": highlightProduct.description || `${highlightProduct.name.trim()} product demonstration by Unique Engineering, India`,
+                    "thumbnailUrl": seoOgImage,
+                    "embedUrl": vUrl.trim(),
+                    "uploadDate": highlightProduct.createdAt || new Date().toISOString()
+                }))
+            ];
 
             return {
                 "@context": "https://schema.org",
                 "@graph": [
                     {
                         "@type": "Product",
-                        "@id": `https://uecivil.com/products/${activeProductSlug}#product`,
+                        "@id": `${prodCanonical}#product`,
                         "name": highlightProduct.name.trim(),
                         ...(altNames.length > 0 ? { "alternateName": altNames } : {}),
-                        "description": highlightProduct.description || `${highlightProduct.name.trim()} - Civil engineering testing instrument by Unique Lab Instruments`,
+                        "description": highlightProduct.description || `${highlightProduct.name.trim()} (${standardsText}) - Civil engineering testing instrument supplied across India by Unique Engineering`,
                         "image": [seoOgImage],
+                        "sku": String(highlightProduct._id || activeProductSlug),
+                        "mpn": String(activeProductSlug),
                         "category": highlightProduct.category || "Civil Engineering Testing Equipment",
                         "brand": {
                             "@type": "Brand",
@@ -912,25 +1039,14 @@ const Products = () => {
                             "name": "Unique Engineering",
                             "url": "https://uecivil.com"
                         },
-                        "offers": {
-                            "@type": "Offer",
-                            "url": `https://uecivil.com/products/${activeProductSlug}`,
-                            "availability": "https://schema.org/InStock",
-                            "itemCondition": "https://schema.org/NewCondition",
-                            "priceCurrency": "INR",
-                            "price": highlightProduct.sellingPriceStart || "0",
-                            "seller": {
-                                "@type": "Organization",
-                                "name": "Unique Engineering",
-                                "url": "https://uecivil.com"
-                            }
-                        },
+                        "offers": buildProductOfferSchema(highlightProduct, prodCanonical),
                         ...(specsProperties.length > 0 ? { "additionalProperty": specsProperties } : {})
                     },
                     {
                         "@type": "BreadcrumbList",
                         "itemListElement": breadcrumbs
-                    }
+                    },
+                    ...videoObjects
                 ]
             };
         }
@@ -956,8 +1072,8 @@ const Products = () => {
                 "acceptedAnswer": {
                     "@type": "Answer",
                     "text": currentCategoryObj
-                        ? `Unique Engineering supplies certified ${currentCategoryObj.title} including ${currentCategoryObj.seoKeywords}. All machines come with manufacturer warranty and optional calibration certificates.`
-                        : "Unique Engineering supplies complete laboratory testing equipment for concrete, soil, bitumen, aggregate, cement, total stations, auto levels, and construction machinery."
+                        ? `Unique Engineering supplies certified ${currentCategoryObj.title} across India including ${currentCategoryObj.seoKeywords}. All machines come with manufacturer warranty, GST invoice, and optional NABL calibration certificates.`
+                        : "Unique Engineering supplies complete laboratory testing equipment across India for concrete, soil, bitumen, aggregate, cement, total stations, auto levels, and construction machinery."
                 }
             },
             {
@@ -965,7 +1081,7 @@ const Products = () => {
                 "name": "How to request a quotation or technical datasheet for testing equipment?",
                 "acceptedAnswer": {
                     "@type": "Answer",
-                    "text": "Add desired instruments to your inquiry cart on uecivil.com, call +91 90991 60391, or send an email to info@uecivil.com for immediate quotation and catalog delivery."
+                    "text": "Add desired instruments to your inquiry cart on uecivil.com, call +91 90991 60391, or send an email to info@uecivil.com for immediate PAN-India quotation and catalog delivery."
                 }
             },
             ...PRODUCT_AEO_FAQS.map(f => ({
@@ -989,7 +1105,11 @@ const Products = () => {
                     "@type": "CollectionPage",
                     "name": seoTitle,
                     "description": seoDescription,
-                    "url": seoCanonical
+                    "url": seoCanonical,
+                    "areaServed": {
+                        "@type": "Country",
+                        "name": "India"
+                    }
                 },
                 {
                     "@type": "FAQPage",
@@ -997,7 +1117,7 @@ const Products = () => {
                 }
             ]
         };
-    }, [highlightProduct, currentCategoryObj, seoTitle, seoDescription, seoCanonical, seoOgImage, altNames]);
+    }, [highlightProduct, currentCategoryObj, seoTitle, seoDescription, seoCanonical, seoOgImage, altNames, productStandards, standardsText]);
 
     if (loading) {
         return (
@@ -1008,6 +1128,8 @@ const Products = () => {
                     keywords={seoKeywords}
                     canonical={seoCanonical}
                     ogImage={seoOgImage}
+                    geoRegion="IN"
+                    geoPlacename="India"
                     schema={productSchema}
                 />
                 <Flex justify="center" align="center" minH="50vh">
@@ -1040,6 +1162,8 @@ const Products = () => {
                 keywords={seoKeywords}
                 canonical={seoCanonical}
                 ogImage={seoOgImage}
+                geoRegion="IN"
+                geoPlacename="India"
                 schema={productSchema}
             />
 
@@ -1299,6 +1423,32 @@ const Products = () => {
                                                                 })()}
 
 
+
+                                                                {/* PAN-India Dispatch & Support */}
+                                                                <Box
+                                                                    bg="green.50"
+                                                                    p={4}
+                                                                    borderRadius="2xl"
+                                                                    border="1px solid"
+                                                                    borderColor="green.200"
+                                                                >
+                                                                    <HStack spacing={2} color="green.800" mb={2}>
+                                                                        <FaTruck size={14} />
+                                                                        <Text fontWeight="800" fontSize="xs" letterSpacing="wide">
+                                                                            PAN-INDIA DELIVERY &amp; SUPPORT
+                                                                        </Text>
+                                                                    </HStack>
+                                                                    <SimpleGrid columns={{ base: 1, sm: 2 }} spacing={2} fontSize="xs" color="green.900">
+                                                                        <HStack spacing={1.5} align="start">
+                                                                            <Box as={FaCheckCircle} color="green.600" mt={0.5} flexShrink={0} />
+                                                                            <Text><b>All-India Freight Dispatch:</b> Delhi NCR, Mumbai, Pune, Bengaluru, Chennai, Hyderabad, Kolkata &amp; all states</Text>
+                                                                        </HStack>
+                                                                        <HStack spacing={1.5} align="start">
+                                                                            <Box as={FiShield} color="green.600" mt={0.5} flexShrink={0} />
+                                                                            <Text><b>QA &amp; Billing:</b> GST Invoice, Manufacturer Warranty &amp; Calibration Support</Text>
+                                                                        </HStack>
+                                                                    </SimpleGrid>
+                                                                </Box>
 
                                                                 {/* Videos & Video Links Section */}
                                                                 {((product.localVideos && product.localVideos.length > 0) || (product.videoLinks && product.videoLinks.length > 0)) && (

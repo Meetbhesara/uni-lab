@@ -41,14 +41,14 @@ const LOCATIONS = [
         id: 'godown',
         label: 'INSTRUMENT GODOWN',
         name: 'Unique Lab — Lab Instrument Store',
-        address: 'Survey No. 123, Nr. Industrial Area,\nAhmedabad, Gujarat',
+        address: 'Sagar Estate, 19, 72, Near Sanand Chowkdi,\nSarkhej, Ahmedabad, Gujarat 382210',
         hours: 'Open 24 Hours (24/7)',
         color: 'orange',
         accentColor: '#FF8C00',
         bgGradient: 'linear(to-br, orange.500, orange.700)',
         icon: FiMapPin,
-        mapSrc: 'https://maps.google.com/maps?ftid=0x395e9be3283a9f6b:0x73377009f64272e8&output=embed',
-        mapsLink: 'https://maps.google.com/maps?ftid=0x395e9be3283a9f6b:0x73377009f64272e8',
+        mapSrc: 'https://maps.google.com/maps?q=Sagar+Estate+19+72+near+Sanand+Chowkdi+Sarkhej+Ahmedabad+Gujarat+382210&output=embed',
+        mapsLink: 'https://maps.google.com/?q=Sagar+Estate+19+72+near+Sanand+Chowkdi+Sarkhej+Ahmedabad+Gujarat+382210',
         badge: 'Godown / Store',
     },
 ];
@@ -246,6 +246,20 @@ const Contact = () => {
                         "addressRegion": "Gujarat",
                         "postalCode": "380015",
                         "addressCountry": "IN"
+                    },
+                    "department": {
+                        "@type": "HardwareStore",
+                        "name": "Unique Lab — Lab Instrument Store (Godown)",
+                        "telephone": "+919099160391",
+                        "openingHours": "Mo-Su 00:00-24:00",
+                        "address": {
+                            "@type": "PostalAddress",
+                            "streetAddress": "Sagar Estate, 19, 72, Near Sanand Chowkdi, Sarkhej",
+                            "addressLocality": "Ahmedabad",
+                            "addressRegion": "Gujarat",
+                            "postalCode": "382210",
+                            "addressCountry": "IN"
+                        }
                     }
                 }
             }
@@ -256,8 +270,8 @@ const Contact = () => {
         <Box bg="gray.50" minH="100vh">
             <SEO
                 title="Contact & Office Location Ahmedabad | Unique Engineering & Survey"
-                description="Get in touch with Unique Engineering and Unique Survey at A-206, INFINITY TOWER, NR. RAMADA HOTEL, PRAHLADNAGAR, AHMEDABAD 380015. Phone: +91 90991 60391. Inquire for civil lab instruments and land surveying quotes."
-                keywords="contact unique engineering, land survey office ahmedabad, unique lab services contact, uecivil phone number"
+                description="Get in touch with Unique Engineering and Unique Survey — Head Office at A-206, Infinity Tower, Prahladnagar, Ahmedabad 380015 & Instrument Godown at Sagar Estate, Near Sanand Chowkdi, Sarkhej, Ahmedabad 382210. Phone: +91 90991 60391."
+                keywords="contact unique engineering, land survey office ahmedabad, unique lab services contact, sagar estate sarkhej godown, uecivil phone number"
                 canonical="https://uecivil.com/contact"
                 schema={contactSchema}
             />
