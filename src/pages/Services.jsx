@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import {
     Box, Container, Heading, Text, SimpleGrid, Icon, Stack, Flex, Button, Card, CardBody,
     Divider, FormControl, FormLabel, Input, VStack, useToast, Image, Badge, HStack, IconButton, Select,
@@ -7528,6 +7528,59 @@ const ClientMasterForm = () => {
     const [searchQuery, setSearchQuery] = useState('');
     const [viewMode, setViewMode] = useState('table');
     const [viewClient, setViewClient] = useState(null);
+    const [activeClientProfileTab, setActiveClientProfileTab] = useState('site_details');
+    const [clientViewLoading, setClientViewLoading] = useState(false);
+    const [clientViewExtras, setClientViewExtras] = useState({ sites: [], schedules: [], quotations: [] });
+    const [selectedClientDocPreview, setSelectedClientDocPreview] = useState(null);
+    const activeViewClientIdRef = React.useRef(null);
+
+    const handleOpenViewClient = async (clientObj) => {
+        if (!clientObj) return;
+        const targetId = String(clientObj._id || '');
+        activeViewClientIdRef.current = targetId;
+        setViewClient(clientObj);
+        setActiveClientProfileTab('site_details');
+        setSelectedClientDocPreview(null);
+        setClientViewExtras({ sites: [], schedules: [], quotations: [] });
+        setClientViewLoading(true);
+
+        try {
+            const [sitesRes, schedRes, quoteRes] = await Promise.allSettled([
+                api.get('/site-master'),
+                api.get('/schedule-master', { params: { client: targetId } }),
+                clientObj.clientName ? api.get('/quotations', { params: { search: clientObj.clientName, limit: 30 } }) : Promise.resolve({ data: { data: [] } })
+            ]);
+
+            if (activeViewClientIdRef.current !== targetId) return;
+
+            const allSitesList = sitesRes.status === 'fulfilled' && sitesRes.value?.data?.success
+                ? (sitesRes.value.data.data || [])
+                : [];
+            const clientSites = allSitesList.filter(s => String(s.client?._id || s.client) === targetId);
+
+            const clientSchedules = schedRes.status === 'fulfilled' && schedRes.value?.data?.success
+                ? (schedRes.value.data.data || [])
+                : [];
+
+            const rawQuotes = quoteRes.status === 'fulfilled'
+                ? (quoteRes.value?.data?.data || [])
+                : [];
+            const normName = String(clientObj.clientName || '').trim().toLowerCase();
+            const clientQuotations = rawQuotes.filter(q =>
+                !normName ||
+                String(q.partyName || '').toLowerCase().includes(normName) ||
+                String(q.enquiry?.companyName || '').toLowerCase().includes(normName)
+            );
+
+            setClientViewExtras({ sites: clientSites, schedules: clientSchedules, quotations: clientQuotations });
+        } catch (err) {
+            console.error('Error loading client profile details:', err);
+        } finally {
+            if (activeViewClientIdRef.current === targetId) {
+                setClientViewLoading(false);
+            }
+        }
+    };
     const { isOpen: isConfirmOpen, onOpen: onConfirmOpen, onClose: onConfirmClose } = useDisclosure();
     const cancelRef = React.useRef();
     const [activeTab, setActiveTab] = useState(0);
@@ -8755,7 +8808,7 @@ const ClientMasterForm = () => {
                                                                     </Td>
                                                                     <Td textAlign="center">
                                                                         <HStack justify="center" spacing={1.5}>
-                                                                            <IconButton aria-label="View" size="xs" colorScheme="teal" variant="solid" borderRadius="lg" icon={<Icon as={FaEye} />} onClick={() => setViewClient(c)} />
+                                                                            <IconButton aria-label="View" size="xs" colorScheme="teal" variant="solid" borderRadius="lg" icon={<Icon as={FaEye} />} onClick={() => handleOpenViewClient(c)} />
                                                                             <IconButton aria-label="Edit" size="xs" colorScheme="blue" variant="solid" borderRadius="lg" icon={<Icon as={FaEdit} />} onClick={() => handleSelectClient({ target: { value: c._id } })} />
                                                                             <IconButton aria-label="Delete" size="xs" colorScheme="red" variant="ghost" borderRadius="lg" icon={<Icon as={FaTrash} />} onClick={() => handleDelete(c._id)} />
                                                                         </HStack>
@@ -8822,7 +8875,7 @@ const ClientMasterForm = () => {
                                                                 </Box>
 
                                                                 <HStack spacing={2} pt={2} borderTop="1px solid" borderColor="gray.100">
-                                                                    <Button flex={1} size="xs" colorScheme="teal" variant="solid" borderRadius="lg" leftIcon={<Icon as={FaEye} />} onClick={() => setViewClient(c)}>View</Button>
+                                                                    <Button flex={1} size="xs" colorScheme="teal" variant="solid" borderRadius="lg" leftIcon={<Icon as={FaEye} />} onClick={() => handleOpenViewClient(c)}>View</Button>
                                                                     <Button flex={1} size="xs" colorScheme="blue" variant="solid" borderRadius="lg" leftIcon={<Icon as={FaEdit} />} onClick={() => handleSelectClient({ target: { value: c._id } })}>Edit</Button>
                                                                     <IconButton aria-label="Delete" size="xs" colorScheme="red" variant="ghost" borderRadius="lg" icon={<Icon as={FaTrash} />} onClick={() => handleDelete(c._id)} />
                                                                 </HStack>
@@ -8849,143 +8902,912 @@ const ClientMasterForm = () => {
                 </Card>
             </Container>
 
-            <Modal isOpen={!!viewClient} onClose={() => setViewClient(null)} size="3xl" isCentered motionPreset="slideInBottom">
-                <ModalOverlay backdropFilter="blur(8px) grayscale(40%)" bg="blackAlpha.600" />
-                <ModalContent borderRadius="3xl" overflow="hidden" boxShadow="2xl" border="1px solid" borderColor="whiteAlpha.300" m={{ base: 3, md: 6 }}>
+            <Modal
+                isOpen={!!viewClient}
+                onClose={() => {
+                    activeViewClientIdRef.current = null;
+                    setViewClient(null);
+                    setSelectedClientDocPreview(null);
+                    setActiveClientProfileTab('site_details');
+                }}
+                size="5xl"
+                isCentered
+                motionPreset="slideInBottom"
+                scrollBehavior="inside"
+            >
+                <ModalOverlay backdropFilter="blur(6px)" bg="blackAlpha.600" />
+                <ModalContent borderRadius="xl" overflow="hidden" boxShadow="2xl" border="1px solid" borderColor="gray.300" m={{ base: 3, md: 6 }}>
                     <ModalHeader p={0}>
-                        <Box bgGradient="linear(to-r, orange.800, orange.600)" p={{ base: 4, md: 6 }} color="white">
-                            <HStack justify="space-between">
-                                <HStack spacing={3}>
-                                    <Icon as={FaUserTie} w={7} h={7} />
-                                    <VStack align="start" spacing={0}>
-                                        <Heading size="md">{viewClient?.clientName}</Heading>
-                                        <Text fontSize="xs" opacity={0.85}>
-                                            {viewClient?.clientId} • {viewClient?.clientGroup ? `Group: ${viewClient.clientGroup} • ` : ''}{viewClient?.folderName || 'Enterprise Client'}
-                                        </Text>
+                        {/* ── Top Client Header Banner (Desktop Clean Slate, EmployeeMaster layout) ── */}
+                        <Box bg="#1E293B" px={{ base: 4, md: 6 }} py={{ base: 4, md: 5 }} color="white" borderBottom="1px solid" borderColor="gray.700">
+                            <Flex justify="space-between" align="flex-start" gap={4}>
+                                <HStack spacing={4} align="center" flex={1} minW={0}>
+                                    <Avatar
+                                        size="lg"
+                                        w="60px"
+                                        h="60px"
+                                        name={viewClient?.clientName}
+                                        bg="whiteAlpha.200"
+                                        color="white"
+                                        fontWeight="800"
+                                        borderRadius="lg"
+                                        border="1.5px solid"
+                                        borderColor="whiteAlpha.400"
+                                    />
+                                    <VStack align="start" spacing={2} flex={1} minW={0}>
+                                        {/* Row 1: Client Name + Client ID + Group */}
+                                        <HStack spacing={2.5} wrap="wrap" align="center">
+                                            <Heading size="md" fontWeight="700" color="white" letterSpacing="0.2px">
+                                                {viewClient?.clientName || '—'}
+                                            </Heading>
+                                            <Badge
+                                                bg="whiteAlpha.200"
+                                                color="white"
+                                                border="1px solid"
+                                                borderColor="whiteAlpha.300"
+                                                fontSize="11px"
+                                                px={2.5}
+                                                py={0.5}
+                                                borderRadius="md"
+                                                fontFamily="mono"
+                                                fontWeight="700"
+                                            >
+                                                ID: {viewClient?.clientId || '—'}
+                                            </Badge>
+                                            {viewClient?.clientGroup && (
+                                                <Badge
+                                                    bg="whiteAlpha.150"
+                                                    color="gray.200"
+                                                    border="1px solid"
+                                                    borderColor="whiteAlpha.250"
+                                                    fontSize="11px"
+                                                    px={2.5}
+                                                    py={0.5}
+                                                    borderRadius="md"
+                                                    fontWeight="600"
+                                                >
+                                                    Group: {viewClient.clientGroup}
+                                                </Badge>
+                                            )}
+                                        </HStack>
+
+                                        {/* Row 2: GST Number, Email, District / State */}
+                                        <Flex wrap="wrap" align="center" gap={2} fontSize="xs">
+                                            <HStack
+                                                spacing={1.5}
+                                                bg="whiteAlpha.150"
+                                                px={2.5}
+                                                py={1}
+                                                borderRadius="md"
+                                                border="1px solid"
+                                                borderColor="whiteAlpha.200"
+                                            >
+                                                <Icon as={FaFileInvoice} fontSize="11px" color="gray.300" />
+                                                <Text color="gray.300" fontSize="11px">GST:</Text>
+                                                <Text fontWeight="600" color="white" fontFamily="mono">
+                                                    {viewClient?.gstNo || 'Not Provided'}
+                                                </Text>
+                                            </HStack>
+
+                                            <HStack
+                                                spacing={1.5}
+                                                bg="whiteAlpha.150"
+                                                px={2.5}
+                                                py={1}
+                                                borderRadius="md"
+                                                border="1px solid"
+                                                borderColor="whiteAlpha.200"
+                                            >
+                                                <Icon as={FaEnvelope} fontSize="10px" color="gray.300" />
+                                                <Text color="gray.300" fontSize="11px">Email:</Text>
+                                                <Text fontWeight="500" color="white">
+                                                    {(viewClient?.emails?.length > 0 ? viewClient.emails : (viewClient?.email ? [viewClient.email] : [])).join(', ') || 'Not Provided'}
+                                                </Text>
+                                            </HStack>
+
+                                            {(viewClient?.district || viewClient?.state) && (
+                                                <HStack
+                                                    spacing={1.5}
+                                                    bg="whiteAlpha.150"
+                                                    px={2.5}
+                                                    py={1}
+                                                    borderRadius="md"
+                                                    border="1px solid"
+                                                    borderColor="whiteAlpha.200"
+                                                >
+                                                    <Icon as={FaMapMarkerAlt} fontSize="10px" color="gray.300" />
+                                                    <Text color="gray.200" fontWeight="500">
+                                                        {[viewClient?.district, viewClient?.state].filter(Boolean).join(', ')}
+                                                    </Text>
+                                                </HStack>
+                                            )}
+                                        </Flex>
                                     </VStack>
                                 </HStack>
-                                <ModalCloseButton position="static" borderRadius="full" />
-                            </HStack>
+
+                                <ModalCloseButton
+                                    position="static"
+                                    borderRadius="md"
+                                    bg="whiteAlpha.200"
+                                    color="white"
+                                    _hover={{ bg: "whiteAlpha.300" }}
+                                />
+                            </Flex>
+                        </Box>
+
+                        {/* ── Below Header: 6 Navigation Buttons (Clean Neutral Desktop Bar) ── */}
+                        <Box px={{ base: 3, md: 5 }} py={2.5} bg="gray.50" borderBottom="1px solid" borderColor="gray.200">
+                            <SimpleGrid columns={{ base: 2, sm: 3, md: 6 }} spacing={2}>
+                                {[
+                                    { id: 'site_details', num: '1', label: 'Site Details', icon: FaMapMarkerAlt },
+                                    { id: 'documents', num: '2', label: 'Documents', icon: FaFileAlt },
+                                    { id: 'contact', num: '3', label: 'Contact', icon: FaPhoneAlt },
+                                    { id: 'bill_payment', num: '4', label: 'Bill & Payment', icon: FaMoneyBillWave },
+                                    { id: 'quotation', num: '5', label: 'Quotation', icon: FaFileInvoiceDollar },
+                                    { id: 'work_order', num: '6', label: 'Work Order', icon: FaWrench },
+                                ].map((btn) => {
+                                    const isActive = activeClientProfileTab === btn.id;
+                                    return (
+                                        <Button
+                                            key={btn.id}
+                                            size="sm"
+                                            h="36px"
+                                            leftIcon={<Icon as={btn.icon} fontSize="xs" color={isActive ? 'white' : 'gray.500'} />}
+                                            variant={isActive ? 'solid' : 'outline'}
+                                            bg={isActive ? 'gray.800' : 'white'}
+                                            color={isActive ? 'white' : 'gray.700'}
+                                            borderColor={isActive ? 'gray.800' : 'gray.300'}
+                                            borderRadius="md"
+                                            fontWeight="600"
+                                            fontSize="xs"
+                                            boxShadow={isActive ? 'sm' : 'none'}
+                                            _hover={{
+                                                bg: isActive ? 'gray.700' : 'gray.100',
+                                                borderColor: isActive ? 'gray.700' : 'gray.400',
+                                            }}
+                                            onClick={() => {
+                                                setActiveClientProfileTab(btn.id);
+                                                if (btn.id !== 'documents') setSelectedClientDocPreview(null);
+                                            }}
+                                        >
+                                            {btn.num}. {btn.label}
+                                        </Button>
+                                    );
+                                })}
+                            </SimpleGrid>
                         </Box>
                     </ModalHeader>
-                    <ModalBody p={{ base: 4, md: 8 }}>
+
+                    <ModalBody p={{ base: 4, md: 6 }} bg="white">
                         {viewClient && (
-                            <SimpleGrid columns={{ base: 1, md: 2 }} spacing={6}>
-                                <VStack align="start" spacing={5}>
-                                    <Box w="full" bg="orange.50" p={4} borderRadius="2xl" border="1px solid" borderColor="orange.100">
-                                        <Text fontSize="10px" fontWeight="black" color="orange.600" textTransform="uppercase" mb={2}>Primary Contact</Text>
-                                        <VStack align="start" spacing={2}>
-                                            <HStack justify="space-between" w="full">
-                                                <Text fontSize="xs" color="gray.600">Person:</Text>
-                                                <Text fontSize="xs" fontWeight="bold">{viewClient.contactPersonName || viewClient.contactPerson?.name || 'N/A'}</Text>
-                                            </HStack>
-                                            <HStack justify="space-between" w="full">
-                                                <Text fontSize="xs" color="gray.600">Phone:</Text>
-                                                <Text fontSize="xs" fontWeight="bold" color="blue.600">{viewClient.contactNumbers?.length > 0 ? viewClient.contactNumbers.join(', ') : (viewClient.contactPersonPhone || viewClient.contactPerson?.phone || 'N/A')}</Text>
-                                            </HStack>
-                                            <Box w="full">
-                                                <HStack justify="space-between" w="full" mb={1}>
-                                                    <Text fontSize="xs" color="gray.600">Email{(viewClient.emails?.length > 1) ? 's' : ''}:</Text>
-                                                    {(!viewClient.emails?.length && !viewClient.email) && <Text fontSize="xs" fontWeight="bold">N/A</Text>}
-                                                </HStack>
-                                                <VStack align="flex-end" spacing={0.5}>
-                                                    {(viewClient.emails?.length > 0 ? viewClient.emails : (viewClient.email ? [viewClient.email] : [])).map((em, ei) => (
-                                                        <Text key={ei} as="a" href={`mailto:${em}`} fontSize="xs" fontWeight="bold" color="blue.600">{em}</Text>
-                                                    ))}
-                                                    {!viewClient.emails?.length && !viewClient.email && null}
-                                                </VStack>
-                                            </Box>
-                                        </VStack>
-                                    </Box>
+                            <Box>
+                                {clientViewLoading && (
+                                    <HStack spacing={2} mb={3} px={3} py={1.5} bg="gray.50" border="1px solid" borderColor="gray.200" borderRadius="md">
+                                        <Spinner size="xs" color="gray.600" />
+                                        <Text fontSize="xs" color="gray.600">Loading client sites, bills, quotations, and work orders...</Text>
+                                    </HStack>
+                                )}
 
-                                    <Box w="full" bg="green.50" p={4} borderRadius="2xl" border="1px solid" borderColor="green.100">
-                                        <Text fontSize="10px" fontWeight="black" color="green.600" textTransform="uppercase" mb={2}>Location Details</Text>
-                                        <VStack align="start" spacing={1.5}>
-                                            <Text fontSize="xs" color="gray.800">{viewClient.clientAddress || 'Address not specified'}</Text>
-                                            <HStack spacing={4} pt={1} wrap="wrap">
-                                                <Text fontSize="xs" color="gray.600">Pincode: <strong>{viewClient.pincode || 'N/A'}</strong></Text>
-                                                <Text fontSize="xs" color="gray.600">District: <strong>{viewClient.district || 'N/A'}</strong></Text>
-                                                <Text fontSize="xs" color="gray.600">State: <strong>{viewClient.state || 'N/A'}</strong></Text>
-                                            </HStack>
-                                        </VStack>
-                                    </Box>
+                                {/* 1. SITE DETAILS */}
+                                {activeClientProfileTab === 'site_details' && (
+                                    <VStack spacing={4} align="stretch">
+                                        <Box bg="gray.50" p={4} borderRadius="lg" border="1px solid" borderColor="gray.200">
+                                            <Text fontSize="11px" fontWeight="700" color="gray.600" textTransform="uppercase" mb={2}>
+                                                Registered Office / Client Address
+                                            </Text>
+                                            <SimpleGrid columns={{ base: 1, md: 4 }} spacing={3}>
+                                                <Box gridColumn={{ md: 'span 2' }} bg="white" p={3} borderRadius="md" border="1px solid" borderColor="gray.200">
+                                                    <Text fontSize="10px" fontWeight="700" color="gray.500" textTransform="uppercase">Address</Text>
+                                                    <Text fontSize="xs" color="gray.800" mt={1}>{viewClient.clientAddress || 'Not specified'}</Text>
+                                                </Box>
+                                                <Box bg="white" p={3} borderRadius="md" border="1px solid" borderColor="gray.200">
+                                                    <Text fontSize="10px" fontWeight="700" color="gray.500" textTransform="uppercase">District / State</Text>
+                                                    <Text fontSize="xs" fontWeight="600" color="gray.800" mt={1}>
+                                                        {[viewClient.district, viewClient.state].filter(Boolean).join(', ') || '—'}
+                                                    </Text>
+                                                </Box>
+                                                <Box bg="white" p={3} borderRadius="md" border="1px solid" borderColor="gray.200">
+                                                    <Text fontSize="10px" fontWeight="700" color="gray.500" textTransform="uppercase">Pincode / Total Sites</Text>
+                                                    <Text fontSize="xs" fontWeight="600" color="gray.800" mt={1}>
+                                                        {viewClient.pincode || '—'} • {clientViewExtras.sites.length} Site{clientViewExtras.sites.length === 1 ? '' : 's'}
+                                                    </Text>
+                                                </Box>
+                                            </SimpleGrid>
+                                        </Box>
 
-                                    <Box w="full" bg="teal.50" p={4} borderRadius="2xl" border="1px solid" borderColor="teal.100">
-                                        <Text fontSize="10px" fontWeight="black" color="teal.600" textTransform="uppercase" mb={2}>Bank Details</Text>
-                                        <VStack align="start" spacing={2}>
-                                            <HStack justify="space-between" w="full"><Text fontSize="xs" color="gray.600">Account Holder:</Text><Text fontSize="xs" fontWeight="bold">{viewClient.bankDetails?.accountHolderName || 'N/A'}</Text></HStack>
-                                            <HStack justify="space-between" w="full"><Text fontSize="xs" color="gray.600">Account No:</Text><Text fontSize="xs" fontWeight="bold" fontFamily="monospace">{viewClient.bankDetails?.accountNumber || 'N/A'}</Text></HStack>
-                                            <HStack justify="space-between" w="full"><Text fontSize="xs" color="gray.600">IFSC Code:</Text><Text fontSize="xs" fontWeight="bold" fontFamily="monospace">{viewClient.bankDetails?.ifscCode || 'N/A'}</Text></HStack>
-                                            <HStack justify="space-between" w="full"><Text fontSize="xs" color="gray.600">Bank Name:</Text><Text fontSize="xs" fontWeight="bold">{viewClient.bankDetails?.bankName || 'N/A'}</Text></HStack>
-                                            <Box w="full">
-                                                <Text fontSize="xs" color="gray.600">Bank Address:</Text>
-                                                <Text fontSize="xs" fontWeight="semibold" color="gray.800">{viewClient.bankDetails?.bankAddress || 'N/A'}</Text>
-                                            </Box>
-                                        </VStack>
-                                    </Box>
-
-                                    <Box w="full" bg="cyan.50" p={4} borderRadius="2xl" border="1px solid" borderColor="cyan.100">
-                                        <Text fontSize="10px" fontWeight="black" color="cyan.700" textTransform="uppercase" mb={2}>Opening Balance</Text>
-                                        <HStack justify="space-between" w="full">
-                                            <Text fontSize="xs" color="gray.600">Balance{viewClient.openingBalance?.type ? ` (${viewClient.openingBalance.type})` : ''}:</Text>
-                                            <Badge colorScheme={String(viewClient.openingBalance?.type || '').toLowerCase() === 'cr' ? 'green' : 'orange'} fontSize="xs" borderRadius="md" px={2} py={0.5}>
-                                                ₹{Number(viewClient.openingBalance?.amount || 0).toLocaleString('en-IN')}{viewClient.openingBalance?.type ? ` ${viewClient.openingBalance.type}` : ''}
-                                            </Badge>
-                                        </HStack>
-                                    </Box>
-                                </VStack>
-
-                                <VStack align="start" spacing={5}>
-                                    <Box w="full" bg="blue.50" p={4} borderRadius="2xl" border="1px solid" borderColor="blue.100">
-                                        <Text fontSize="10px" fontWeight="black" color="blue.600" textTransform="uppercase" mb={2}>Statutory Identifiers</Text>
-                                        <VStack align="start" spacing={2}>
-                                            <HStack justify="space-between" w="full"><Text fontSize="xs" color="gray.600">GST Number:</Text><Text fontSize="xs" fontWeight="bold">{viewClient.gstNo || 'N/A'}</Text></HStack>
-                                            <HStack justify="space-between" w="full"><Text fontSize="xs" color="gray.600">PAN Card:</Text><Text fontSize="xs" fontWeight="bold">{viewClient.panCard || 'N/A'}</Text></HStack>
-                                            <HStack justify="space-between" w="full"><Text fontSize="xs" color="gray.600">MSME Number:</Text><Text fontSize="xs" fontWeight="bold">{viewClient.msmeNo || 'N/A'}</Text></HStack>
-                                        </VStack>
-                                    </Box>
-
-                                    <Box w="full" bg="purple.50" p={4} borderRadius="2xl" border="1px solid" borderColor="purple.100">
-                                        <Text fontSize="10px" fontWeight="black" color="purple.600" textTransform="uppercase" mb={2}>Documents</Text>
-                                        <Wrap spacing={2}>
-                                            {viewClient.documents?.map((doc, idx) => {
-                                                const docUrl = getFileUrl(doc.url);
-                                                return (
-                                                    <Button
-                                                        key={idx}
-                                                        as="a"
-                                                        href={docUrl}
-                                                        target="_blank"
-                                                        rel="noopener noreferrer"
-                                                        size="xs"
-                                                        colorScheme="purple"
-                                                        variant="solid"
-                                                        leftIcon={<Icon as={FaFileAlt} />}
-                                                        rightIcon={<Icon as={FaExternalLinkAlt} fontSize="8px" />}
-                                                        borderRadius="lg"
-                                                        fontWeight="bold"
-                                                        onClick={(e) => {
-                                                            if (window.innerWidth < 768) {
-                                                                e.preventDefault();
-                                                                window.open(docUrl, '_blank', 'noopener,noreferrer');
-                                                            }
-                                                        }}
-                                                    >
-                                                        {doc.type ? `${doc.type} CERT` : `DOC ${idx + 1}`}
-                                                    </Button>
-                                                );
-                                            })}
-                                            {(!viewClient.documents || viewClient.documents.length === 0) && (
-                                                <Text fontSize="xs" color="gray.400" fontStyle="italic">No documents uploaded.</Text>
+                                        <Box border="1px solid" borderColor="gray.200" borderRadius="lg" overflow="hidden">
+                                            <Flex justify="space-between" align="center" px={4} py={2.5} bg="gray.50" borderBottom="1px solid" borderColor="gray.200">
+                                                <Text fontSize="xs" fontWeight="700" color="gray.700" textTransform="uppercase">
+                                                    Client Sites ({clientViewExtras.sites.length})
+                                                </Text>
+                                            </Flex>
+                                            {clientViewExtras.sites.length > 0 ? (
+                                                <TableContainer>
+                                                    <Table size="sm" variant="simple">
+                                                        <Thead bg="gray.50">
+                                                            <Tr>
+                                                                <Th fontSize="11px">Site ID</Th>
+                                                                <Th fontSize="11px">Site Name</Th>
+                                                                <Th fontSize="11px">Address</Th>
+                                                                <Th fontSize="11px">Contacts</Th>
+                                                                <Th fontSize="11px">Status</Th>
+                                                                <Th fontSize="11px" textAlign="right">Location</Th>
+                                                            </Tr>
+                                                        </Thead>
+                                                        <Tbody>
+                                                            {clientViewExtras.sites.map((st) => (
+                                                                <Tr key={st._id} _hover={{ bg: 'gray.50' }}>
+                                                                    <Td fontSize="xs" fontFamily="mono" fontWeight="600" color="gray.700">{st.siteId || '—'}</Td>
+                                                                    <Td fontSize="xs" fontWeight="600" color="gray.800">{st.siteName}</Td>
+                                                                    <Td fontSize="xs" color="gray.600" maxW="240px" isTruncated title={st.siteAddress}>{st.siteAddress || '—'}</Td>
+                                                                    <Td fontSize="xs" color="gray.600">{st.contactPersons?.length || 0} person(s)</Td>
+                                                                    <Td>
+                                                                        <Badge colorScheme="gray" variant="subtle" fontSize="10px" borderRadius="sm">
+                                                                            {st.status || 'Active'}
+                                                                        </Badge>
+                                                                    </Td>
+                                                                    <Td textAlign="right">
+                                                                        {st.siteLocation ? (
+                                                                            <Button
+                                                                                as="a"
+                                                                                href={st.siteLocation.startsWith('http') ? st.siteLocation : `https://www.google.com/maps?q=${st.siteLocation}`}
+                                                                                target="_blank"
+                                                                                rel="noopener noreferrer"
+                                                                                size="xs"
+                                                                                variant="outline"
+                                                                                borderColor="gray.300"
+                                                                            >
+                                                                                Map
+                                                                            </Button>
+                                                                        ) : (
+                                                                            <Text fontSize="xs" color="gray.400">—</Text>
+                                                                        )}
+                                                                    </Td>
+                                                                </Tr>
+                                                            ))}
+                                                        </Tbody>
+                                                    </Table>
+                                                </TableContainer>
+                                            ) : (
+                                                <Box p={6} textAlign="center">
+                                                    <Text fontSize="xs" color="gray.500">No sites found for this client.</Text>
+                                                </Box>
                                             )}
-                                        </Wrap>
+                                        </Box>
+                                    </VStack>
+                                )}
+
+                                {/* 2. DOCUMENTS */}
+                                {activeClientProfileTab === 'documents' && (() => {
+                                    const allClientDocs = Array.isArray(viewClient.documents) ? viewClient.documents : [];
+                                    const findClientDoc = (docType) => allClientDocs.find(d => String(d.type || '').toUpperCase() === docType);
+                                    const extraClientDocs = allClientDocs.filter(d => !['GST', 'PAN', 'MSME', 'BANK'].includes(String(d.type || '').toUpperCase()));
+
+                                    const docCards = [
+                                        {
+                                            itemNumber: '1',
+                                            key: 'GST',
+                                            title: 'GST Certificate',
+                                            badge: 'GST',
+                                            cardNo: viewClient.gstNo,
+                                            doc: findClientDoc('GST'),
+                                            icon: FaFileInvoice,
+                                        },
+                                        {
+                                            itemNumber: '2',
+                                            key: 'PAN',
+                                            title: 'PAN Card',
+                                            badge: 'PAN',
+                                            cardNo: viewClient.panCard,
+                                            doc: findClientDoc('PAN'),
+                                            icon: FaIdCard,
+                                        },
+                                        {
+                                            itemNumber: '3',
+                                            key: 'MSME',
+                                            title: 'MSME / Udyam',
+                                            badge: 'MSME',
+                                            cardNo: viewClient.msmeNo,
+                                            doc: findClientDoc('MSME'),
+                                            icon: FaIdBadge,
+                                        },
+                                        {
+                                            itemNumber: '4',
+                                            key: 'BANK',
+                                            title: 'Bank / Cheque',
+                                            badge: 'BANK',
+                                            cardNo: viewClient.bankDetails?.accountNumber || '',
+                                            subLabel: 'IFSC CODE',
+                                            subValue: viewClient.bankDetails?.ifscCode || '',
+                                            doc: findClientDoc('BANK'),
+                                            icon: FaBuilding,
+                                        },
+                                    ];
+
+                                    const openDocPreview = ({ title, cardNo, subValue, doc, key }) => {
+                                        const docUrl = doc?.url ? getFileUrl(doc.url) : '';
+                                        if (!docUrl) return;
+                                        const fileName = doc?.name || docUrl.split('/').pop() || title;
+                                        const isPdf = fileName.toLowerCase().endsWith('.pdf') || docUrl.toLowerCase().includes('.pdf');
+                                        const displayNo = subValue ? `${cardNo || '—'} • IFSC: ${subValue}` : cardNo;
+                                        setSelectedClientDocPreview({ key, title, cardNo: displayNo, docUrl, fileName, isPdf });
+                                    };
+
+                                    return (
+                                        <VStack spacing={4} align="stretch">
+                                            {/* Statutory & Bank Documents — Number & File (1 - 4), matching Employee Master */}
+                                            <Box bg="gray.50" p={3.5} borderRadius="lg" border="1px solid" borderColor="gray.200">
+                                                <Text fontSize="xs" fontWeight="700" color="gray.700" textTransform="uppercase" mb={3} letterSpacing="0.3px">
+                                                    STATUTORY &amp; BANK DOCUMENTS — NUMBER &amp; FILE (1 - 4)
+                                                </Text>
+                                                <SimpleGrid columns={{ base: 1, sm: 2, md: 4 }} spacing={3}>
+                                                    {docCards.map((card) => {
+                                                        const docUrl = card.doc?.url ? getFileUrl(card.doc.url) : '';
+                                                        const fileName = card.doc?.name || (docUrl ? docUrl.split('/').pop() : '');
+                                                        const isPdf = fileName.toLowerCase().endsWith('.pdf') || (docUrl && docUrl.toLowerCase().includes('.pdf'));
+                                                        const isSelected = selectedClientDocPreview?.key === card.key;
+
+                                                        return (
+                                                            <Box
+                                                                key={card.key}
+                                                                p={3.5}
+                                                                bg="white"
+                                                                borderRadius="lg"
+                                                                border="1.5px solid"
+                                                                borderColor={isSelected ? 'gray.700' : 'gray.200'}
+                                                                display="flex"
+                                                                flexDirection="column"
+                                                                justifyContent="space-between"
+                                                                boxShadow={isSelected ? 'sm' : 'none'}
+                                                            >
+                                                                <Box>
+                                                                    <Flex justify="space-between" align="center" mb={2}>
+                                                                        <HStack spacing={1.5} minW={0}>
+                                                                            <Icon as={card.icon} color="gray.600" fontSize="xs" flexShrink={0} />
+                                                                            <Text fontSize="xs" fontWeight="700" color="gray.800" isTruncated>
+                                                                                {card.itemNumber}. {card.title}
+                                                                            </Text>
+                                                                        </HStack>
+                                                                        <Badge colorScheme="gray" variant="subtle" fontSize="2xs" px={1.5} py={0.5} borderRadius="md" flexShrink={0}>
+                                                                            {card.badge}
+                                                                        </Badge>
+                                                                    </Flex>
+
+                                                                    <Box mb={2.5} p={2} bg="gray.50" borderRadius="md" border="1px solid" borderColor="gray.200">
+                                                                        <Text fontSize="9px" color="gray.500" fontWeight="bold" textTransform="uppercase">
+                                                                            {card.key === 'BANK' ? 'ACCOUNT NUMBER:' : 'DOCUMENT NUMBER:'}
+                                                                        </Text>
+                                                                        <Text fontSize="11px" fontWeight="700" color="gray.800" fontFamily="mono" letterSpacing="0.3px" wordBreak="break-all">
+                                                                            {card.cardNo || 'Not entered'}
+                                                                        </Text>
+                                                                        {card.subLabel && (
+                                                                            <Box mt={1.5} pt={1.5} borderTop="1px solid" borderColor="gray.200">
+                                                                                <Text fontSize="9px" color="gray.500" fontWeight="bold" textTransform="uppercase">
+                                                                                    {card.subLabel}:
+                                                                                </Text>
+                                                                                <Text fontSize="11px" fontWeight="700" color="gray.800" fontFamily="mono" letterSpacing="0.3px">
+                                                                                    {card.subValue || 'Not entered'}
+                                                                                </Text>
+                                                                            </Box>
+                                                                        )}
+                                                                    </Box>
+                                                                </Box>
+
+                                                                <Box pt={1}>
+                                                                    {docUrl ? (
+                                                                        <VStack align="stretch" spacing={2}>
+                                                                            <Box
+                                                                                h="70px"
+                                                                                borderRadius="md"
+                                                                                overflow="hidden"
+                                                                                border="1px solid"
+                                                                                borderColor="gray.200"
+                                                                                bg="gray.50"
+                                                                                cursor="pointer"
+                                                                                onClick={() => openDocPreview(card)}
+                                                                                _hover={{ opacity: 0.85, borderColor: 'gray.400' }}
+                                                                                title="Click to preview document"
+                                                                            >
+                                                                                {!isPdf ? (
+                                                                                    <Image src={docUrl} alt={card.title} w="full" h="full" objectFit="cover" />
+                                                                                ) : (
+                                                                                    <Flex h="full" align="center" justify="center" direction="column" px={2} gap={1}>
+                                                                                        <Icon as={FaFilePdf} color="gray.600" w={5} h={5} />
+                                                                                        <Text fontSize="10px" color="gray.600" fontWeight="600" isTruncated maxW="full">
+                                                                                            {fileName}
+                                                                                        </Text>
+                                                                                    </Flex>
+                                                                                )}
+                                                                            </Box>
+                                                                            <Button
+                                                                                size="xs"
+                                                                                h="28px"
+                                                                                variant={isSelected ? 'solid' : 'outline'}
+                                                                                bg={isSelected ? 'gray.800' : 'white'}
+                                                                                color={isSelected ? 'white' : 'gray.700'}
+                                                                                borderColor={isSelected ? 'gray.800' : 'gray.300'}
+                                                                                _hover={{ bg: isSelected ? 'gray.700' : 'gray.50', borderColor: 'gray.400' }}
+                                                                                borderRadius="md"
+                                                                                fontWeight="600"
+                                                                                leftIcon={<Icon as={isPdf ? FaFilePdf : FaEye} fontSize="11px" />}
+                                                                                rightIcon={<Icon as={FaExternalLinkAlt} fontSize="8px" />}
+                                                                                w="full"
+                                                                                onClick={() => openDocPreview(card)}
+                                                                            >
+                                                                                View {isPdf ? 'PDF' : 'Image'}
+                                                                            </Button>
+                                                                        </VStack>
+                                                                    ) : (
+                                                                        <Box py={3} textAlign="center" bg="gray.50" borderRadius="md" border="1px dashed" borderColor="gray.200">
+                                                                            <Text fontSize="2xs" color="gray.400" fontWeight="500">
+                                                                                No file attached
+                                                                            </Text>
+                                                                        </Box>
+                                                                    )}
+                                                                </Box>
+                                                            </Box>
+                                                        );
+                                                    })}
+                                                </SimpleGrid>
+                                            </Box>
+
+                                            {/* Bank Summary Panel (Account Holder, Account Number, IFSC Code, Bank Name, Full Address) */}
+                                            <Box bg="gray.50" p={3.5} borderRadius="lg" border="1px solid" borderColor="gray.200">
+                                                <Text fontSize="10px" fontWeight="700" color="gray.600" textTransform="uppercase" mb={2.5} letterSpacing="0.3px">
+                                                    Bank Details Summary
+                                                </Text>
+                                                <SimpleGrid columns={{ base: 1, sm: 2, md: 4 }} spacing={3} mb={2.5}>
+                                                    <Box bg="white" p={2.5} borderRadius="md" border="1px solid" borderColor="gray.200">
+                                                        <Text fontSize="9px" fontWeight="700" color="gray.500">ACCOUNT HOLDER</Text>
+                                                        <Text fontSize="xs" fontWeight="600" color="gray.800" mt={0.5}>{viewClient.bankDetails?.accountHolderName || '—'}</Text>
+                                                    </Box>
+                                                    <Box bg="white" p={2.5} borderRadius="md" border="1px solid" borderColor="gray.200">
+                                                        <Text fontSize="9px" fontWeight="700" color="gray.500">ACCOUNT NUMBER</Text>
+                                                        <Text fontSize="xs" fontWeight="700" fontFamily="mono" color="gray.800" mt={0.5} wordBreak="break-all">
+                                                            {viewClient.bankDetails?.accountNumber || '—'}
+                                                        </Text>
+                                                    </Box>
+                                                    <Box bg="white" p={2.5} borderRadius="md" border="1px solid" borderColor="gray.200">
+                                                        <Text fontSize="9px" fontWeight="700" color="gray.500">IFSC CODE</Text>
+                                                        <Text fontSize="xs" fontWeight="700" fontFamily="mono" color="gray.800" mt={0.5}>
+                                                            {viewClient.bankDetails?.ifscCode || '—'}
+                                                        </Text>
+                                                    </Box>
+                                                    <Box bg="white" p={2.5} borderRadius="md" border="1px solid" borderColor="gray.200">
+                                                        <Text fontSize="9px" fontWeight="700" color="gray.500">BANK NAME</Text>
+                                                        <Text fontSize="xs" fontWeight="600" color="gray.800" mt={0.5}>{viewClient.bankDetails?.bankName || '—'}</Text>
+                                                    </Box>
+                                                </SimpleGrid>
+                                                <Box bg="white" p={2.5} borderRadius="md" border="1px solid" borderColor="gray.200">
+                                                    <Text fontSize="9px" fontWeight="700" color="gray.500">BANK ADDRESS</Text>
+                                                    <Text fontSize="xs" color="gray.700" mt={0.5}>
+                                                        {viewClient.bankDetails?.bankAddress || '—'}
+                                                    </Text>
+                                                </Box>
+                                            </Box>
+
+                                            {/* Live Document-Wise Preview Area (opens whichever card/file was clicked) */}
+                                            {selectedClientDocPreview && (
+                                                <Box bg="gray.50" p={3.5} borderRadius="lg" border="1px solid" borderColor="gray.300">
+                                                    <Flex justify="space-between" align="center" mb={2.5} wrap="wrap" gap={2}>
+                                                        <HStack spacing={2}>
+                                                            <Icon as={selectedClientDocPreview.isPdf ? FaFilePdf : FaEye} color="gray.700" fontSize="xs" />
+                                                            <Text fontSize="xs" fontWeight="700" color="gray.800">
+                                                                Preview: {selectedClientDocPreview.title}
+                                                            </Text>
+                                                            {selectedClientDocPreview.cardNo && (
+                                                                <Badge colorScheme="gray" variant="subtle" fontFamily="mono" fontSize="10px" borderRadius="sm">
+                                                                    {selectedClientDocPreview.cardNo}
+                                                                </Badge>
+                                                            )}
+                                                        </HStack>
+                                                        <HStack spacing={2}>
+                                                            <Button
+                                                                as="a"
+                                                                href={selectedClientDocPreview.docUrl}
+                                                                target="_blank"
+                                                                rel="noopener noreferrer"
+                                                                size="xs"
+                                                                variant="outline"
+                                                                bg="white"
+                                                                borderColor="gray.300"
+                                                                rightIcon={<Icon as={FaExternalLinkAlt} fontSize="8px" />}
+                                                            >
+                                                                Open Full Tab
+                                                            </Button>
+                                                            <Button
+                                                                as="a"
+                                                                href={selectedClientDocPreview.docUrl}
+                                                                download={selectedClientDocPreview.fileName}
+                                                                size="xs"
+                                                                variant="outline"
+                                                                bg="white"
+                                                                borderColor="gray.300"
+                                                                leftIcon={<Icon as={FaDownload} fontSize="10px" />}
+                                                            >
+                                                                Download
+                                                            </Button>
+                                                            <IconButton
+                                                                aria-label="Close document preview"
+                                                                icon={<FaTimes />}
+                                                                size="xs"
+                                                                variant="ghost"
+                                                                color="gray.600"
+                                                                onClick={() => setSelectedClientDocPreview(null)}
+                                                            />
+                                                        </HStack>
+                                                    </Flex>
+                                                    <Box bg="white" borderRadius="md" border="1px solid" borderColor="gray.200" overflow="hidden" p={selectedClientDocPreview.isPdf ? 0 : 3} textAlign="center">
+                                                        {selectedClientDocPreview.isPdf ? (
+                                                            <Box
+                                                                as="iframe"
+                                                                src={selectedClientDocPreview.docUrl}
+                                                                title={selectedClientDocPreview.title}
+                                                                w="full"
+                                                                h="380px"
+                                                                border="0"
+                                                            />
+                                                        ) : (
+                                                            <Image
+                                                                src={selectedClientDocPreview.docUrl}
+                                                                alt={selectedClientDocPreview.title}
+                                                                maxH="380px"
+                                                                mx="auto"
+                                                                objectFit="contain"
+                                                                borderRadius="md"
+                                                            />
+                                                        )}
+                                                    </Box>
+                                                </Box>
+                                            )}
+
+                                            {/* Additional Uploaded Client Files (if any) */}
+                                            {extraClientDocs.length > 0 && (
+                                                <Box bg="white" p={3.5} borderRadius="lg" border="1px solid" borderColor="gray.200">
+                                                    <Text fontSize="11px" fontWeight="700" color="gray.600" textTransform="uppercase" mb={2.5}>
+                                                        Other Client Documents ({extraClientDocs.length})
+                                                    </Text>
+                                                    <SimpleGrid columns={{ base: 1, sm: 2, md: 3 }} spacing={2.5}>
+                                                        {extraClientDocs.map((doc, idx) => {
+                                                            const extraKey = `EXTRA-${idx}`;
+                                                            const isSel = selectedClientDocPreview?.key === extraKey;
+                                                            return (
+                                                                <Flex key={idx} p={2.5} bg="gray.50" borderRadius="md" border="1px solid" borderColor={isSel ? 'gray.700' : 'gray.200'} justify="space-between" align="center" gap={2}>
+                                                                    <HStack spacing={2} minW={0}>
+                                                                        <Icon as={FaFileAlt} color="gray.600" fontSize="xs" flexShrink={0} />
+                                                                        <Text fontSize="xs" fontWeight="600" color="gray.800" isTruncated>
+                                                                            {doc.name || `Document ${idx + 1}`}
+                                                                        </Text>
+                                                                    </HStack>
+                                                                    <Button
+                                                                        size="xs"
+                                                                        variant={isSel ? 'solid' : 'outline'}
+                                                                        bg={isSel ? 'gray.800' : 'white'}
+                                                                        color={isSel ? 'white' : 'gray.700'}
+                                                                        borderColor="gray.300"
+                                                                        onClick={() => openDocPreview({ key: extraKey, title: doc.name || `Document ${idx + 1}`, cardNo: doc.type || '', doc })}
+                                                                    >
+                                                                        Preview
+                                                                    </Button>
+                                                                </Flex>
+                                                            );
+                                                        })}
+                                                    </SimpleGrid>
+                                                </Box>
+                                            )}
+                                        </VStack>
+                                    );
+                                })()}
+
+                                {/* 3. CONTACT */}
+                                {activeClientProfileTab === 'contact' && (
+                                    <VStack spacing={4} align="stretch">
+                                        <Box bg="gray.50" p={4} borderRadius="lg" border="1px solid" borderColor="gray.200">
+                                            <Text fontSize="11px" fontWeight="700" color="gray.600" textTransform="uppercase" mb={3}>
+                                                Primary Contact Details
+                                            </Text>
+                                            <SimpleGrid columns={{ base: 1, md: 3 }} spacing={3}>
+                                                <Box bg="white" p={3} borderRadius="md" border="1px solid" borderColor="gray.200">
+                                                    <Text fontSize="10px" fontWeight="700" color="gray.500">CONTACT PERSON</Text>
+                                                    <Text fontSize="xs" fontWeight="700" color="gray.800" mt={1}>
+                                                        {viewClient.contactPersonName || viewClient.contactPerson?.name || '—'}
+                                                    </Text>
+                                                    <Text fontSize="10px" color="gray.500" mt={0.5}>
+                                                        Ref No: {viewClient.refNo || '—'}
+                                                    </Text>
+                                                </Box>
+                                                <Box bg="white" p={3} borderRadius="md" border="1px solid" borderColor="gray.200">
+                                                    <Text fontSize="10px" fontWeight="700" color="gray.500">PHONE NUMBER(S)</Text>
+                                                    <Text fontSize="xs" fontWeight="600" color="gray.800" mt={1}>
+                                                        {viewClient.contactNumbers?.length > 0 ? viewClient.contactNumbers.join(', ') : (viewClient.contactPersonPhone || viewClient.contactPerson?.phone || '—')}
+                                                    </Text>
+                                                </Box>
+                                                <Box bg="white" p={3} borderRadius="md" border="1px solid" borderColor="gray.200">
+                                                    <Text fontSize="10px" fontWeight="700" color="gray.500">EMAIL(S)</Text>
+                                                    <VStack align="start" spacing={0.5} mt={1}>
+                                                        {(viewClient.emails?.length > 0 ? viewClient.emails : (viewClient.email ? [viewClient.email] : [])).length > 0 ? (
+                                                            (viewClient.emails?.length > 0 ? viewClient.emails : [viewClient.email]).map((em, ei) => (
+                                                                <Text key={ei} as="a" href={`mailto:${em}`} fontSize="xs" fontWeight="600" color="gray.800" _hover={{ textDecoration: 'underline' }}>
+                                                                    {em}
+                                                                </Text>
+                                                            ))
+                                                        ) : (
+                                                            <Text fontSize="xs" color="gray.500">—</Text>
+                                                        )}
+                                                    </VStack>
+                                                </Box>
+                                            </SimpleGrid>
+                                        </Box>
+
+                                        <Box border="1px solid" borderColor="gray.200" borderRadius="lg" overflow="hidden">
+                                            <Box px={4} py={2.5} bg="gray.50" borderBottom="1px solid" borderColor="gray.200">
+                                                <Text fontSize="xs" fontWeight="700" color="gray.700" textTransform="uppercase">
+                                                    Site-Wise Contact Persons
+                                                </Text>
+                                            </Box>
+                                            {(() => {
+                                                const siteContacts = [];
+                                                clientViewExtras.sites.forEach(st => {
+                                                    (st.contactPersons || []).forEach(cp => {
+                                                        if (cp.name || cp.designation || cp.phone) {
+                                                            siteContacts.push({ siteName: st.siteName, siteId: st.siteId, ...cp });
+                                                        }
+                                                    });
+                                                });
+                                                if (siteContacts.length === 0) {
+                                                    return (
+                                                        <Box p={6} textAlign="center">
+                                                            <Text fontSize="xs" color="gray.500">No site contact persons recorded.</Text>
+                                                        </Box>
+                                                    );
+                                                }
+                                                return (
+                                                    <TableContainer>
+                                                        <Table size="sm" variant="simple">
+                                                            <Thead bg="gray.50">
+                                                                <Tr>
+                                                                    <Th fontSize="11px">Site Name</Th>
+                                                                    <Th fontSize="11px">Contact Person</Th>
+                                                                    <Th fontSize="11px">Designation</Th>
+                                                                    <Th fontSize="11px">Phone</Th>
+                                                                </Tr>
+                                                            </Thead>
+                                                            <Tbody>
+                                                                {siteContacts.map((sc, idx) => (
+                                                                    <Tr key={idx} _hover={{ bg: 'gray.50' }}>
+                                                                        <Td fontSize="xs" fontWeight="600" color="gray.800">{sc.siteName}</Td>
+                                                                        <Td fontSize="xs" color="gray.800">{sc.name || '—'}</Td>
+                                                                        <Td fontSize="xs" color="gray.600">{sc.designation || '—'}</Td>
+                                                                        <Td fontSize="xs" fontFamily="mono" color="gray.700">{sc.phone || '—'}</Td>
+                                                                    </Tr>
+                                                                ))}
+                                                            </Tbody>
+                                                        </Table>
+                                                    </TableContainer>
+                                                );
+                                            })()}
+                                        </Box>
+                                    </VStack>
+                                )}
+
+                                {/* 4. BILL AND PAYMENT */}
+                                {activeClientProfileTab === 'bill_payment' && (() => {
+                                    const billEntries = clientViewExtras.schedules.filter(sc =>
+                                        sc.proformaInvoiceId || sc.finalInvoiceId || Number(sc.paymentAmount) > 0 || Number(sc.amount) > 0 || sc.invoiceStatus !== 'Pending'
+                                    );
+                                    const totalBilledAmt = billEntries.reduce((sum, sc) => sum + (Number(sc.amount) || 0), 0);
+                                    const totalPaidAmt = billEntries.reduce((sum, sc) => sum + (Number(sc.paymentAmount) || 0), 0);
+                                    return (
+                                        <VStack spacing={4} align="stretch">
+                                            <SimpleGrid columns={{ base: 1, md: 3 }} spacing={3}>
+                                                <Box bg="gray.50" p={3.5} borderRadius="lg" border="1px solid" borderColor="gray.200">
+                                                    <Text fontSize="10px" fontWeight="700" color="gray.500" textTransform="uppercase">Opening Balance</Text>
+                                                    <Text fontSize="md" fontWeight="700" color="gray.800" mt={1}>
+                                                        ₹{Number(viewClient.openingBalance?.amount || 0).toLocaleString('en-IN')}{viewClient.openingBalance?.type ? ` ${viewClient.openingBalance.type}` : ''}
+                                                    </Text>
+                                                </Box>
+                                                <Box bg="gray.50" p={3.5} borderRadius="lg" border="1px solid" borderColor="gray.200">
+                                                    <Text fontSize="10px" fontWeight="700" color="gray.500" textTransform="uppercase">Billed / Scheduled Value</Text>
+                                                    <Text fontSize="md" fontWeight="700" color="gray.800" mt={1}>
+                                                        ₹{totalBilledAmt.toLocaleString('en-IN')}
+                                                    </Text>
+                                                </Box>
+                                                <Box bg="gray.50" p={3.5} borderRadius="lg" border="1px solid" borderColor="gray.200">
+                                                    <Text fontSize="10px" fontWeight="700" color="gray.500" textTransform="uppercase">Recorded Payments</Text>
+                                                    <Text fontSize="md" fontWeight="700" color="gray.800" mt={1}>
+                                                        ₹{totalPaidAmt.toLocaleString('en-IN')}
+                                                    </Text>
+                                                </Box>
+                                            </SimpleGrid>
+
+                                            <Box border="1px solid" borderColor="gray.200" borderRadius="lg" overflow="hidden">
+                                                <Box px={4} py={2.5} bg="gray.50" borderBottom="1px solid" borderColor="gray.200">
+                                                    <Text fontSize="xs" fontWeight="700" color="gray.700" textTransform="uppercase">
+                                                        Bills & Payment Entries ({billEntries.length})
+                                                    </Text>
+                                                </Box>
+                                                {billEntries.length > 0 ? (
+                                                    <TableContainer>
+                                                        <Table size="sm" variant="simple">
+                                                            <Thead bg="gray.50">
+                                                                <Tr>
+                                                                    <Th fontSize="11px">Date</Th>
+                                                                    <Th fontSize="11px">Site / Ledger</Th>
+                                                                    <Th fontSize="11px">Invoice ID</Th>
+                                                                    <Th fontSize="11px">Status</Th>
+                                                                    <Th fontSize="11px" isNumeric>Amount</Th>
+                                                                    <Th fontSize="11px" isNumeric>Paid</Th>
+                                                                    <Th fontSize="11px" textAlign="right">PDF</Th>
+                                                                </Tr>
+                                                            </Thead>
+                                                            <Tbody>
+                                                                {billEntries.map((sc) => {
+                                                                    const invId = sc.finalInvoiceId || sc.proformaInvoiceId || '—';
+                                                                    const pdfPath = sc.finalInvoicePdf || sc.proformaInvoicePdf;
+                                                                    return (
+                                                                        <Tr key={sc._id} _hover={{ bg: 'gray.50' }}>
+                                                                            <Td fontSize="xs" color="gray.700">
+                                                                                {sc.scheduleDate ? new Date(sc.scheduleDate).toLocaleDateString('en-GB') : '—'}
+                                                                            </Td>
+                                                                            <Td fontSize="xs">
+                                                                                <Text fontWeight="600" color="gray.800">{sc.site?.siteName || '—'}</Text>
+                                                                                {sc.ledger && <Text fontSize="10px" color="gray.500">{sc.ledger}</Text>}
+                                                                            </Td>
+                                                                            <Td fontSize="xs" fontFamily="mono" color="gray.700">{invId}</Td>
+                                                                            <Td>
+                                                                                <Badge colorScheme="gray" variant="subtle" fontSize="10px" borderRadius="sm">
+                                                                                    {sc.invoiceStatus || 'Pending'}
+                                                                                </Badge>
+                                                                            </Td>
+                                                                            <Td fontSize="xs" isNumeric fontWeight="600">₹{Number(sc.amount || 0).toLocaleString('en-IN')}</Td>
+                                                                            <Td fontSize="xs" isNumeric color="gray.700">
+                                                                                {sc.paymentAmount ? `₹${Number(sc.paymentAmount).toLocaleString('en-IN')}` : '—'}
+                                                                            </Td>
+                                                                            <Td textAlign="right">
+                                                                                {pdfPath ? (
+                                                                                    <Button as="a" href={getFileUrl(pdfPath)} target="_blank" rel="noopener noreferrer" size="xs" variant="outline" borderColor="gray.300">
+                                                                                        PDF
+                                                                                    </Button>
+                                                                                ) : <Text fontSize="xs" color="gray.400">—</Text>}
+                                                                            </Td>
+                                                                        </Tr>
+                                                                    );
+                                                                })}
+                                                            </Tbody>
+                                                        </Table>
+                                                    </TableContainer>
+                                                ) : (
+                                                    <Box p={6} textAlign="center">
+                                                        <Text fontSize="xs" color="gray.500">No bill or payment records found for this client yet.</Text>
+                                                    </Box>
+                                                )}
+                                            </Box>
+                                        </VStack>
+                                    );
+                                })()}
+
+                                {/* 5. QUOTATION */}
+                                {activeClientProfileTab === 'quotation' && (
+                                    <Box border="1px solid" borderColor="gray.200" borderRadius="lg" overflow="hidden">
+                                        <Box px={4} py={2.5} bg="gray.50" borderBottom="1px solid" borderColor="gray.200">
+                                            <Text fontSize="xs" fontWeight="700" color="gray.700" textTransform="uppercase">
+                                                Quotations ({clientViewExtras.quotations.length})
+                                            </Text>
+                                        </Box>
+                                        {clientViewExtras.quotations.length > 0 ? (
+                                            <TableContainer>
+                                                <Table size="sm" variant="simple">
+                                                    <Thead bg="gray.50">
+                                                        <Tr>
+                                                            <Th fontSize="11px">Ref No</Th>
+                                                            <Th fontSize="11px">Date</Th>
+                                                            <Th fontSize="11px">Party Name</Th>
+                                                            <Th fontSize="11px">Items</Th>
+                                                            <Th fontSize="11px">Status</Th>
+                                                            <Th fontSize="11px" textAlign="right">PDF</Th>
+                                                        </Tr>
+                                                    </Thead>
+                                                    <Tbody>
+                                                        {clientViewExtras.quotations.map((q) => (
+                                                            <Tr key={q._id} _hover={{ bg: 'gray.50' }}>
+                                                                <Td fontSize="xs" fontFamily="mono" fontWeight="600" color="gray.800">{q.refNo || '—'}</Td>
+                                                                <Td fontSize="xs" color="gray.600">{q.createdAt ? new Date(q.createdAt).toLocaleDateString('en-GB') : '—'}</Td>
+                                                                <Td fontSize="xs" fontWeight="600" color="gray.800">{q.partyName || '—'}</Td>
+                                                                <Td fontSize="xs" color="gray.600">{q.items?.length || 0} item(s)</Td>
+                                                                <Td>
+                                                                    <Badge colorScheme="gray" variant="subtle" fontSize="10px" borderRadius="sm">
+                                                                        {q.status || 'Pending'}
+                                                                    </Badge>
+                                                                </Td>
+                                                                <Td textAlign="right">
+                                                                    {q.pdfPath ? (
+                                                                        <Button as="a" href={getFileUrl(q.pdfPath)} target="_blank" rel="noopener noreferrer" size="xs" variant="outline" borderColor="gray.300">
+                                                                            View PDF
+                                                                        </Button>
+                                                                    ) : <Text fontSize="xs" color="gray.400">—</Text>}
+                                                                </Td>
+                                                            </Tr>
+                                                        ))}
+                                                    </Tbody>
+                                                </Table>
+                                            </TableContainer>
+                                        ) : (
+                                            <Box p={6} textAlign="center">
+                                                <Text fontSize="xs" color="gray.500">No quotations found for "{viewClient.clientName}".</Text>
+                                            </Box>
+                                        )}
                                     </Box>
-                                </VStack>
-                            </SimpleGrid>
+                                )}
+
+                                {/* 6. WORK ORDER */}
+                                {activeClientProfileTab === 'work_order' && (
+                                    <Box border="1px solid" borderColor="gray.200" borderRadius="lg" overflow="hidden">
+                                        <Box px={4} py={2.5} bg="gray.50" borderBottom="1px solid" borderColor="gray.200">
+                                            <Text fontSize="xs" fontWeight="700" color="gray.700" textTransform="uppercase">
+                                                Work Orders / Site Schedules ({clientViewExtras.schedules.length})
+                                            </Text>
+                                        </Box>
+                                        {clientViewExtras.schedules.length > 0 ? (
+                                            <TableContainer>
+                                                <Table size="sm" variant="simple">
+                                                    <Thead bg="gray.50">
+                                                        <Tr>
+                                                            <Th fontSize="11px">Date</Th>
+                                                            <Th fontSize="11px">Site Name</Th>
+                                                            <Th fontSize="11px">Work / Type</Th>
+                                                            <Th fontSize="11px">Ledger</Th>
+                                                            <Th fontSize="11px">Operative</Th>
+                                                            <Th fontSize="11px">Status</Th>
+                                                        </Tr>
+                                                    </Thead>
+                                                    <Tbody>
+                                                        {clientViewExtras.schedules.map((sc) => (
+                                                            <Tr key={sc._id} _hover={{ bg: 'gray.50' }}>
+                                                                <Td fontSize="xs" color="gray.700">
+                                                                    {sc.scheduleDate ? new Date(sc.scheduleDate).toLocaleDateString('en-GB') : '—'}
+                                                                </Td>
+                                                                <Td fontSize="xs" fontWeight="600" color="gray.800">{sc.site?.siteName || '—'}</Td>
+                                                                <Td fontSize="xs" color="gray.700">{sc.workForAppley || sc.scheduleType || '—'}</Td>
+                                                                <Td fontSize="xs" color="gray.600">{sc.ledger || '—'}</Td>
+                                                                <Td fontSize="xs" color="gray.700">{sc.operative?.name || '—'}</Td>
+                                                                <Td>
+                                                                    <Badge colorScheme="gray" variant="subtle" fontSize="10px" borderRadius="sm">
+                                                                        {sc.dayStatus || sc.status || 'Scheduled'}
+                                                                    </Badge>
+                                                                </Td>
+                                                            </Tr>
+                                                        ))}
+                                                    </Tbody>
+                                                </Table>
+                                            </TableContainer>
+                                        ) : (
+                                            <Box p={6} textAlign="center">
+                                                <Text fontSize="xs" color="gray.500">No work orders or schedules found for this client.</Text>
+                                            </Box>
+                                        )}
+                                    </Box>
+                                )}
+                            </Box>
                         )}
                     </ModalBody>
-                    <ModalFooter bg="gray.50">
-                        <Button colorScheme="orange" px={10} borderRadius="full" shadow="md" onClick={() => setViewClient(null)}>Close</Button>
+
+                    <ModalFooter bg="gray.50" borderTop="1px solid" borderColor="gray.200">
+                        <Button
+                            size="sm"
+                            variant="outline"
+                            borderColor="gray.300"
+                            bg="white"
+                            color="gray.700"
+                            px={6}
+                            borderRadius="md"
+                            onClick={() => {
+                                activeViewClientIdRef.current = null;
+                                setViewClient(null);
+                                setActiveClientProfileTab('site_details');
+                            }}
+                        >
+                            Close
+                        </Button>
                     </ModalFooter>
                 </ModalContent>
             </Modal>
@@ -9051,10 +9873,47 @@ const SiteMasterForm = () => {
         hsnSac: ''
     });
     const [ledgerPopup, setLedgerPopup] = useState({ isOpen: false });
-    const [contactPersons, setContactPersons] = useState([{ name: '', phone: '' }]);
-    const [docs, setDocs] = useState(null);
+    const [contactPersons, setContactPersons] = useState([{ name: '', designation: '', phone: '' }]);
+    const [docs, setDocs] = useState([]);
+    const [existingDocs, setExistingDocs] = useState([]);
+    const [removedDocs, setRemovedDocs] = useState([]);
+    const [clientSearchText, setClientSearchText] = useState('');
+    const [showClientDropdown, setShowClientDropdown] = useState(false);
+    const clientDropdownRef = useRef(null);
+    const siteDocsInputRef = useRef(null);
     const [locationLoading, setLocationLoading] = useState(false);
     const [nextSiteId, setNextSiteId] = useState('');
+
+    useEffect(() => {
+        const handleOutsideClientClick = (event) => {
+            if (clientDropdownRef.current && !clientDropdownRef.current.contains(event.target)) {
+                setShowClientDropdown(false);
+            }
+        };
+        document.addEventListener('mousedown', handleOutsideClientClick);
+        return () => document.removeEventListener('mousedown', handleOutsideClientClick);
+    }, []);
+
+    const selectedClientObj = useMemo(() => {
+        return clients.find(c => String(c._id) === String(formData.client)) || null;
+    }, [clients, formData.client]);
+
+    const filteredClientOptions = useMemo(() => {
+        const q = clientSearchText.trim().toLowerCase();
+        const selectedLabel = selectedClientObj ? `${selectedClientObj.clientId} - ${selectedClientObj.clientName}`.toLowerCase() : '';
+        const matches = !q || (selectedLabel && q === selectedLabel)
+            ? [...clients]
+            : clients.filter(c =>
+                (c.clientId || '').toLowerCase().includes(q) ||
+                (c.clientName || '').toLowerCase().includes(q) ||
+                (c.clientGroup || '').toLowerCase().includes(q)
+            );
+        return matches.sort((a, b) => {
+            const idCmp = String(a.clientId || '').localeCompare(String(b.clientId || ''), undefined, { numeric: true, sensitivity: 'base' });
+            if (idCmp !== 0) return idCmp;
+            return String(a.clientName || '').localeCompare(String(b.clientName || ''), undefined, { sensitivity: 'base' });
+        });
+    }, [clients, clientSearchText, selectedClientObj]);
 
     const fetchSites = async (q = '') => {
         try {
@@ -9160,7 +10019,68 @@ const SiteMasterForm = () => {
         }
     };
 
-    const handleFileChange = (e) => setDocs(e.target.files);
+    const handleSelectClient = async (clientObj) => {
+        if (!clientObj) {
+            setFormData(prev => ({ ...prev, client: '' }));
+            setClientSearchText('');
+            setNextSiteId('');
+            setShowClientDropdown(false);
+            return;
+        }
+        setFormData(prev => ({ ...prev, client: clientObj._id }));
+        setClientSearchText(`${clientObj.clientId} - ${clientObj.clientName}`);
+        setShowClientDropdown(false);
+
+        if (!editId) {
+            try {
+                const res = await api.get(`/site-master/next-id/${clientObj._id}`);
+                if (res.data.success) setNextSiteId(res.data.nextId);
+            } catch (err) { console.error('Failed to fetch next site ID', err); }
+        }
+    };
+
+    const appendSiteFiles = (fileList) => {
+        const picked = Array.from(fileList || []);
+        if (picked.length === 0) return;
+        setDocs(prev => {
+            const list = Array.isArray(prev) ? prev : [];
+            const seen = new Set(list.map(f => `${f.name}|${f.size}|${f.lastModified}`));
+            const uniqueNew = picked.filter(f => !seen.has(`${f.name}|${f.size}|${f.lastModified}`));
+            return [...list, ...uniqueNew];
+        });
+    };
+
+    const handleFileChange = (e) => {
+        appendSiteFiles(e.target.files);
+        e.target.value = '';
+    };
+
+    const handleRemovePendingDoc = (index) => {
+        setDocs(prev => (Array.isArray(prev) ? prev.filter((_, i) => i !== index) : []));
+    };
+
+    const handleRemoveExistingDoc = (doc) => {
+        const key = String(doc._id || doc.url || '').trim();
+        if (key) {
+            setRemovedDocs(prev => (prev.includes(key) ? prev : [...prev, key]));
+        }
+        setExistingDocs(prev => prev.filter(d => d !== doc));
+    };
+
+    const formatDocSize = (bytes) => {
+        if (!bytes && bytes !== 0) return '';
+        if (bytes < 1024) return `${bytes} B`;
+        if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+        return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+    };
+
+    const getDocVisual = (fileName = '') => {
+        const ext = String(fileName).split('.').pop()?.toLowerCase() || '';
+        if (ext === 'pdf') return { icon: FaFilePdf, color: 'gray.700', bg: 'gray.100', label: 'PDF' };
+        if (['jpg', 'jpeg', 'png', 'webp', 'gif'].includes(ext)) return { icon: FaFileImage, color: 'gray.700', bg: 'gray.100', label: ext.toUpperCase() };
+        if (['xls', 'xlsx', 'csv'].includes(ext)) return { icon: FaFileExcel, color: 'gray.700', bg: 'gray.100', label: ext.toUpperCase() };
+        return { icon: FaFileAlt, color: 'gray.700', bg: 'gray.100', label: ext ? ext.toUpperCase() : 'FILE' };
+    };
 
     const handleArrayChange = (setFn, index, field, value) => {
         setFn(prev => {
@@ -9204,6 +10124,11 @@ const SiteMasterForm = () => {
 
     const handleSubmit = async (e) => {
         e.preventDefault();
+        if (!formData.client) {
+            toast({ title: "Client Required", description: "Please search and select a client first.", status: "warning", duration: 2500 });
+            setShowClientDropdown(true);
+            return;
+        }
         setIsLoading(true);
         try {
             const uploadData = new FormData();
@@ -9220,10 +10145,19 @@ const SiteMasterForm = () => {
                 amount: Number(item.amount) || 0,
                 hsnSac: item.hsnSac ? item.hsnSac.trim() : ''
             }))));
-            const cleanedContacts = contactPersons.filter(cp => cp.name.trim() || cp.phone.trim());
+            const cleanedContacts = contactPersons
+                .filter(cp => (cp.name || '').trim() || (cp.designation || '').trim() || (cp.phone || '').trim())
+                .map(cp => ({
+                    name: (cp.name || '').trim(),
+                    designation: (cp.designation || '').trim(),
+                    phone: (cp.phone || '').trim()
+                }));
             uploadData.append('contactPersons', JSON.stringify(cleanedContacts));
-            if (docs) {
-                Array.from(docs).forEach(file => uploadData.append('docs', file));
+            if (Array.isArray(docs) && docs.length > 0) {
+                docs.forEach(file => uploadData.append('docs', file));
+            }
+            if (editId && removedDocs.length > 0) {
+                uploadData.append('removedDocs', JSON.stringify(removedDocs));
             }
 
             let response;
@@ -9236,9 +10170,13 @@ const SiteMasterForm = () => {
             if (response.data.success) {
                 toast({ title: editId ? "Updated" : "Success", description: editId ? "Site record updated" : "Site record stored successfully", status: "success", duration: 3000 });
                 setFormData({ client: '', siteName: '', siteAddress: '', siteLocation: '', status: 'Active' });
+                setClientSearchText('');
+                setShowClientDropdown(false);
                 setLedgerItems([]);
-                setContactPersons([{ name: '', phone: '' }]);
-                setDocs(null);
+                setContactPersons([{ name: '', designation: '', phone: '' }]);
+                setDocs([]);
+                setExistingDocs([]);
+                setRemovedDocs([]);
                 setEditId('');
                 setNextSiteId('');
                 fetchInitial();
@@ -9251,14 +10189,22 @@ const SiteMasterForm = () => {
     };
 
     const handleEditSite = (s) => {
+        const clientIdVal = s.client?._id || s.client || '';
+        const matchedClient = clients.find(c => String(c._id) === String(clientIdVal));
+        const clientLabel = matchedClient
+            ? `${matchedClient.clientId} - ${matchedClient.clientName}`
+            : (s.client?.clientId ? `${s.client.clientId} - ${s.client.clientName || ''}` : (s.client?.clientName || ''));
         setEditId(s._id);
         setFormData({
-            client: s.client?._id || s.client || '',
+            client: clientIdVal,
             siteName: (s.siteName || '').toUpperCase(),
             siteAddress: s.siteAddress || '',
             siteLocation: s.siteLocation || '',
             status: normalizeSiteStatus(s.status)
         });
+        setClientSearchText(clientLabel);
+        setShowClientDropdown(false);
+        setNextSiteId('');
         const items = s.ledgerItems?.length > 0 ? s.ledgerItems.map(li => ({
             ledger: li.ledger || '',
             shortName: li.shortName || '',
@@ -9279,7 +10225,14 @@ const SiteMasterForm = () => {
             }
         });
         setCurrentLedgerForm({ editingIndex: null, ledger: '', shortName: '', amount: '', hsnSac: '' });
-        setContactPersons(s.contactPersons?.length > 0 ? s.contactPersons : [{ name: '', phone: '' }]);
+        setContactPersons(
+            s.contactPersons?.length > 0
+                ? s.contactPersons.map(cp => ({ name: cp.name || '', designation: cp.designation || '', phone: cp.phone || '' }))
+                : [{ name: '', designation: '', phone: '' }]
+        );
+        setDocs([]);
+        setExistingDocs(Array.isArray(s.documents) ? s.documents : []);
+        setRemovedDocs([]);
         setActiveTab(0);
         window.scrollTo({ top: 0, behavior: 'smooth' });
     };
@@ -9372,8 +10325,14 @@ const SiteMasterForm = () => {
                                     onClick={() => {
                                         setEditId('');
                                         setFormData({ client: '', siteName: '', siteAddress: '', siteLocation: '', status: 'Active' });
+                                        setClientSearchText('');
+                                        setShowClientDropdown(false);
+                                        setNextSiteId('');
                                         setLedgerItems([]);
-                                        setContactPersons([{ name: '', phone: '' }]);
+                                        setContactPersons([{ name: '', designation: '', phone: '' }]);
+                                        setDocs([]);
+                                        setExistingDocs([]);
+                                        setRemovedDocs([]);
                                         setActiveTab(0);
                                     }}
                                     borderRadius="xl"
@@ -9417,10 +10376,161 @@ const SiteMasterForm = () => {
                                         <VStack spacing={6} align="stretch">
                                             <SimpleGrid columns={{ base: 1, md: 2 }} spacing={6}>
                                                 <FormControl isRequired>
-                                                    <FormLabel fontWeight="bold" fontSize="sm">Select Client</FormLabel>
-                                                    <Select name="client" placeholder="Choose Client" value={formData.client} onChange={handleChange} borderRadius="xl" size="md" bg="gray.50">
-                                                        {clients.map(c => <option key={c._id} value={c._id}>{c.clientId} - {c.clientName}</option>)}
-                                                    </Select>
+                                                    <Flex justify="space-between" align="center" mb={1.5}>
+                                                        <FormLabel fontWeight="semibold" fontSize="sm" color="gray.700" mb={0}>Select Client</FormLabel>
+                                                        {!editId && nextSiteId && (
+                                                            <Box fontSize="11px" fontWeight="semibold" color="gray.700" bg="gray.100" border="1px solid" borderColor="gray.300" px={2} py={0.5} borderRadius="md">
+                                                                Next Site ID: {nextSiteId}
+                                                            </Box>
+                                                        )}
+                                                    </Flex>
+                                                    <Box ref={clientDropdownRef} position="relative">
+                                                        <Flex
+                                                            align="center"
+                                                            bg="white"
+                                                            border="1px solid"
+                                                            borderColor={showClientDropdown ? 'gray.600' : 'gray.300'}
+                                                            borderRadius="md"
+                                                            px={3}
+                                                            h="40px"
+                                                            boxShadow={showClientDropdown ? '0 0 0 1px #4A5568' : 'none'}
+                                                            transition="border-color 0.15s"
+                                                        >
+                                                            <Icon as={FaSearch} color="gray.400" mr={2.5} fontSize="xs" flexShrink={0} />
+                                                            <Input
+                                                                variant="unstyled"
+                                                                size="sm"
+                                                                placeholder="Search client by ID, name or group..."
+                                                                value={
+                                                                    showClientDropdown
+                                                                        ? clientSearchText
+                                                                        : (selectedClientObj ? `${selectedClientObj.clientId} - ${selectedClientObj.clientName}` : clientSearchText)
+                                                                }
+                                                                onFocus={(e) => {
+                                                                    setShowClientDropdown(true);
+                                                                    if (selectedClientObj) {
+                                                                        setClientSearchText(`${selectedClientObj.clientId} - ${selectedClientObj.clientName}`);
+                                                                        setTimeout(() => e.target.select(), 0);
+                                                                    }
+                                                                }}
+                                                                onChange={(e) => {
+                                                                    const val = e.target.value;
+                                                                    setClientSearchText(val);
+                                                                    setShowClientDropdown(true);
+                                                                    if (!val.trim()) {
+                                                                        setFormData(prev => ({ ...prev, client: '' }));
+                                                                        setNextSiteId('');
+                                                                    }
+                                                                }}
+                                                                fontWeight={selectedClientObj ? 'medium' : 'normal'}
+                                                                color="gray.800"
+                                                            />
+                                                            {(formData.client || clientSearchText) && (
+                                                                <IconButton
+                                                                    aria-label="Clear client selection"
+                                                                    icon={<FaTimes />}
+                                                                    size="xs"
+                                                                    variant="ghost"
+                                                                    color="gray.400"
+                                                                    _hover={{ color: 'gray.700', bg: 'gray.100' }}
+                                                                    onClick={() => handleSelectClient(null)}
+                                                                    mr={1}
+                                                                />
+                                                            )}
+                                                            <IconButton
+                                                                aria-label="Toggle client list"
+                                                                icon={<FaChevronDown />}
+                                                                size="xs"
+                                                                variant="ghost"
+                                                                color="gray.500"
+                                                                _hover={{ bg: 'gray.100' }}
+                                                                onClick={() => setShowClientDropdown(prev => !prev)}
+                                                            />
+                                                        </Flex>
+
+                                                        {showClientDropdown && (
+                                                            <Box
+                                                                position="absolute"
+                                                                top="calc(100% + 4px)"
+                                                                left={0}
+                                                                right={0}
+                                                                zIndex={60}
+                                                                bg="white"
+                                                                borderRadius="md"
+                                                                boxShadow="lg"
+                                                                border="1px solid"
+                                                                borderColor="gray.300"
+                                                                overflow="hidden"
+                                                            >
+                                                                <Flex justify="space-between" align="center" px={3} py={1.5} bg="gray.50" borderBottom="1px solid" borderColor="gray.200">
+                                                                    <Text fontSize="11px" fontWeight="semibold" color="gray.600">
+                                                                        {filteredClientOptions.length} client{filteredClientOptions.length === 1 ? '' : 's'} (sorted by ID)
+                                                                    </Text>
+                                                                    <Text fontSize="11px" color="gray.500">
+                                                                        ID • Name • Group
+                                                                    </Text>
+                                                                </Flex>
+                                                                <VStack align="stretch" spacing={0} maxH="260px" overflowY="auto">
+                                                                    {filteredClientOptions.length > 0 ? filteredClientOptions.map(c => {
+                                                                        const isSelected = String(c._id) === String(formData.client);
+                                                                        return (
+                                                                            <Flex
+                                                                                key={c._id}
+                                                                                px={3}
+                                                                                py={2}
+                                                                                align="center"
+                                                                                justify="space-between"
+                                                                                cursor="pointer"
+                                                                                bg={isSelected ? 'gray.100' : 'white'}
+                                                                                _hover={{ bg: 'gray.50' }}
+                                                                                borderBottom="1px solid"
+                                                                                borderColor="gray.100"
+                                                                                onMouseDown={(e) => {
+                                                                                    e.preventDefault();
+                                                                                    handleSelectClient(c);
+                                                                                }}
+                                                                            >
+                                                                                <Flex align="center" gap={3} minW={0} flex={1}>
+                                                                                    <Text
+                                                                                        fontSize="xs"
+                                                                                        fontWeight="semibold"
+                                                                                        fontFamily="mono"
+                                                                                        color="gray.700"
+                                                                                        bg="gray.100"
+                                                                                        border="1px solid"
+                                                                                        borderColor="gray.200"
+                                                                                        px={2}
+                                                                                        py={0.5}
+                                                                                        borderRadius="sm"
+                                                                                        flexShrink={0}
+                                                                                        minW="74px"
+                                                                                        textAlign="center"
+                                                                                    >
+                                                                                        {c.clientId}
+                                                                                    </Text>
+                                                                                    <Text fontSize="sm" fontWeight={isSelected ? 'semibold' : 'medium'} color="gray.800" isTruncated flex={1}>
+                                                                                        {c.clientName}
+                                                                                    </Text>
+                                                                                    {c.clientGroup && (
+                                                                                        <Text fontSize="11px" color="gray.500" isTruncated maxW="160px" flexShrink={0}>
+                                                                                            {c.clientGroup}
+                                                                                        </Text>
+                                                                                    )}
+                                                                                </Flex>
+                                                                                {isSelected && <Icon as={FaCheck} color="gray.700" fontSize="xs" ml={2} flexShrink={0} />}
+                                                                            </Flex>
+                                                                        );
+                                                                    }) : (
+                                                                        <Box px={4} py={4} textAlign="center">
+                                                                            <Text fontSize="xs" color="gray.500">
+                                                                                No clients matching "{clientSearchText}"
+                                                                            </Text>
+                                                                        </Box>
+                                                                    )}
+                                                                </VStack>
+                                                            </Box>
+                                                        )}
+                                                    </Box>
                                                 </FormControl>
 
                                                 <FormControl isRequired>
@@ -9587,37 +10697,255 @@ const SiteMasterForm = () => {
                                                 )}
                                             </Box>
 
-                                            <Box bg="blue.50" p={4} borderRadius="2xl" border="1px solid" borderColor="blue.100">
-                                                <Flex justify="space-between" align="center" mb={3} wrap="wrap" gap={2}>
-                                                    <Heading size="xs" color="blue.800" textTransform="uppercase">
-                                                        👥 Site Contact Persons
+                                            <Box bg="gray.50" p={4} borderRadius="lg" border="1px solid" borderColor="gray.200">
+                                                <Flex justify="space-between" align="center" mb={3} gap={2}>
+                                                    <Heading size="xs" color="gray.700" textTransform="uppercase" letterSpacing="wide">
+                                                        Site Contact Persons
                                                     </Heading>
-                                                    <Button size="xs" colorScheme="blue" onClick={() => addArrayItem(setContactPersons, { name: '', phone: '' })}>+ Add Person</Button>
+                                                    <Button size="xs" variant="outline" colorScheme="gray" bg="white" borderColor="gray.300" onClick={() => addArrayItem(setContactPersons, { name: '', designation: '', phone: '' })}>
+                                                        + Add Person
+                                                    </Button>
                                                 </Flex>
                                                 <VStack spacing={2} align="stretch">
                                                     {contactPersons.map((cp, idx) => (
-                                                        <HStack key={idx} bg="white" p={2} borderRadius="lg" gap={2}>
-                                                            <Input size="sm" placeholder="Full Name" value={cp.name} onChange={(e) => handleArrayChange(setContactPersons, idx, 'name', e.target.value)} />
-                                                            <Input size="sm" placeholder="Phone Number" value={cp.phone} onChange={(e) => handleArrayChange(setContactPersons, idx, 'phone', e.target.value)} />
-                                                            <IconButton size="sm" colorScheme="red" variant="ghost" icon={<FaTrash />} onClick={() => removeArrayItem(setContactPersons, idx)} />
+                                                        <HStack key={idx} bg="white" p={2} borderRadius="md" gap={2} border="1px solid" borderColor="gray.200" align="center">
+                                                            <SimpleGrid columns={{ base: 1, md: 3 }} spacing={2.5} flex={1}>
+                                                                <Input size="sm" borderRadius="md" borderColor="gray.300" placeholder="Full Name" value={cp.name || ''} onChange={(e) => handleArrayChange(setContactPersons, idx, 'name', e.target.value)} />
+                                                                <Input size="sm" borderRadius="md" borderColor="gray.300" placeholder="Designation (e.g. Site Engineer)" value={cp.designation || ''} onChange={(e) => handleArrayChange(setContactPersons, idx, 'designation', e.target.value)} />
+                                                                <Input size="sm" borderRadius="md" borderColor="gray.300" placeholder="Phone Number" value={cp.phone || ''} onChange={(e) => handleArrayChange(setContactPersons, idx, 'phone', e.target.value)} />
+                                                            </SimpleGrid>
+                                                            <IconButton
+                                                                aria-label="Remove contact person"
+                                                                size="sm"
+                                                                color="gray.500"
+                                                                _hover={{ color: 'red.600', bg: 'red.50' }}
+                                                                variant="ghost"
+                                                                icon={<FaTrash />}
+                                                                onClick={() => {
+                                                                    if (contactPersons.length === 1) {
+                                                                        setContactPersons([{ name: '', designation: '', phone: '' }]);
+                                                                    } else {
+                                                                        removeArrayItem(setContactPersons, idx);
+                                                                    }
+                                                                }}
+                                                            />
                                                         </HStack>
                                                     ))}
                                                 </VStack>
                                             </Box>
 
                                             <FormControl>
-                                                <FormLabel fontWeight="bold" fontSize="sm">Site Documents & Drawings</FormLabel>
-                                                <Box
-                                                    p={4} border="2px dashed" borderColor="teal.200"
-                                                    borderRadius="xl" bg="teal.50" textAlign="center" cursor="pointer"
-                                                    onClick={() => document.getElementById('site-docs-upload').click()}
-                                                    _hover={{ bg: "teal.100" }}
-                                                >
-                                                    <input type="file" id="site-docs-upload" hidden onChange={handleFileChange} multiple accept="image/*,.pdf,.doc,.docx" />
-                                                    <Icon as={FaCloudUploadAlt} w={6} h={6} color="teal.500" mb={1} />
-                                                    <Text fontSize="xs" fontWeight="bold" color="teal.700">
-                                                        {docs ? `${docs.length} file(s) selected` : "Upload Site Files (Drawings, Maps, Reports)"}
-                                                    </Text>
+                                                <Box bg="white" p={4} borderRadius="lg" border="1px solid" borderColor="gray.200">
+                                                    <Flex justify="space-between" align="center" mb={3} gap={2}>
+                                                        <HStack spacing={2}>
+                                                            <FormLabel fontWeight="semibold" fontSize="sm" mb={0} color="gray.700">
+                                                                Site Documents & Drawings
+                                                            </FormLabel>
+                                                            {Array.isArray(docs) && docs.length > 0 && (
+                                                                <Text fontSize="11px" fontWeight="semibold" color="gray.700" bg="gray.100" border="1px solid" borderColor="gray.200" borderRadius="md" px={2} py={0.5}>
+                                                                    {docs.length} queued
+                                                                </Text>
+                                                            )}
+                                                            {editId && existingDocs.length > 0 && (
+                                                                <Text fontSize="11px" fontWeight="semibold" color="gray.600" bg="gray.50" border="1px solid" borderColor="gray.200" borderRadius="md" px={2} py={0.5}>
+                                                                    {existingDocs.length} saved
+                                                                </Text>
+                                                            )}
+                                                        </HStack>
+                                                        <HStack spacing={2}>
+                                                            {Array.isArray(docs) && docs.length > 0 && (
+                                                                <Button
+                                                                    size="xs"
+                                                                    color="gray.600"
+                                                                    _hover={{ color: 'red.600', bg: 'red.50' }}
+                                                                    variant="ghost"
+                                                                    leftIcon={<Icon as={FaTrash} />}
+                                                                    onClick={() => setDocs([])}
+                                                                >
+                                                                    Clear Queued
+                                                                </Button>
+                                                            )}
+                                                            <Button
+                                                                size="xs"
+                                                                variant="outline"
+                                                                colorScheme="gray"
+                                                                bg="white"
+                                                                borderColor="gray.300"
+                                                                leftIcon={<Icon as={FaPlus} />}
+                                                                onClick={() => siteDocsInputRef.current?.click()}
+                                                            >
+                                                                Add Documents
+                                                            </Button>
+                                                        </HStack>
+                                                    </Flex>
+
+                                                    <Box
+                                                        p={4}
+                                                        border="1.5px dashed"
+                                                        borderColor="gray.300"
+                                                        borderRadius="md"
+                                                        bg="gray.50"
+                                                        textAlign="center"
+                                                        cursor="pointer"
+                                                        onClick={() => siteDocsInputRef.current?.click()}
+                                                        onDragOver={(e) => {
+                                                            e.preventDefault();
+                                                            e.stopPropagation();
+                                                        }}
+                                                        onDrop={(e) => {
+                                                            e.preventDefault();
+                                                            e.stopPropagation();
+                                                            appendSiteFiles(e.dataTransfer?.files);
+                                                        }}
+                                                        _hover={{ bg: "gray.100", borderColor: "gray.400" }}
+                                                        transition="all 0.15s"
+                                                    >
+                                                        <input
+                                                            ref={siteDocsInputRef}
+                                                            type="file"
+                                                            id="site-docs-upload"
+                                                            hidden
+                                                            onChange={handleFileChange}
+                                                            multiple
+                                                            accept="image/*,.pdf,.doc,.docx,.dwg,.dxf,.xls,.xlsx,.csv"
+                                                        />
+                                                        <HStack justify="center" spacing={3} py={1}>
+                                                            <Icon as={FaCloudUploadAlt} w={5} h={5} color="gray.500" />
+                                                            <Box textAlign="left">
+                                                                <Text fontSize="xs" fontWeight="semibold" color="gray.700">
+                                                                    Click to browse or drag & drop site files here
+                                                                </Text>
+                                                                <Text fontSize="11px" color="gray.500">
+                                                                    Supports multiple PDF, Images, Word, Excel, CAD (.dwg/.dxf) — add or remove files before saving
+                                                                </Text>
+                                                            </Box>
+                                                        </HStack>
+                                                    </Box>
+
+                                                    {Array.isArray(docs) && docs.length > 0 && (
+                                                        <Box mt={3.5}>
+                                                            <Text fontSize="11px" fontWeight="semibold" color="gray.600" textTransform="uppercase" mb={2}>
+                                                                Selected Files Ready to Upload ({docs.length})
+                                                            </Text>
+                                                            <SimpleGrid columns={{ base: 1, md: 3 }} spacing={2.5}>
+                                                                {docs.map((file, idx) => {
+                                                                    const vis = getDocVisual(file.name);
+                                                                    return (
+                                                                        <Flex
+                                                                            key={`${file.name}-${file.size}-${file.lastModified}-${idx}`}
+                                                                            bg="gray.50"
+                                                                            p={2.5}
+                                                                            borderRadius="md"
+                                                                            border="1px solid"
+                                                                            borderColor="gray.200"
+                                                                            align="center"
+                                                                            justify="space-between"
+                                                                            gap={2}
+                                                                        >
+                                                                            <HStack spacing={2.5} minW={0} flex={1}>
+                                                                                <Center w={8} h={8} borderRadius="md" bg="white" border="1px solid" borderColor="gray.200" flexShrink={0}>
+                                                                                    <Icon as={vis.icon} color="gray.600" w={3.5} h={3.5} />
+                                                                                </Center>
+                                                                                <Box minW={0} flex={1}>
+                                                                                    <Text fontSize="xs" fontWeight="semibold" color="gray.800" isTruncated title={file.name}>
+                                                                                        {file.name}
+                                                                                    </Text>
+                                                                                    <Text fontSize="10px" color="gray.500">
+                                                                                        {vis.label} • {formatDocSize(file.size)}
+                                                                                    </Text>
+                                                                                </Box>
+                                                                            </HStack>
+                                                                            <Tooltip label="Remove before submit" hasArrow>
+                                                                                <IconButton
+                                                                                    aria-label={`Remove ${file.name}`}
+                                                                                    icon={<FaTrash />}
+                                                                                    size="xs"
+                                                                                    color="gray.500"
+                                                                                    _hover={{ color: 'red.600', bg: 'red.50' }}
+                                                                                    variant="ghost"
+                                                                                    borderRadius="md"
+                                                                                    onClick={() => handleRemovePendingDoc(idx)}
+                                                                                />
+                                                                            </Tooltip>
+                                                                        </Flex>
+                                                                    );
+                                                                })}
+                                                            </SimpleGrid>
+                                                        </Box>
+                                                    )}
+
+                                                    {editId && existingDocs.length > 0 && (
+                                                        <Box mt={3.5} pt={3} borderTop="1px solid" borderColor="gray.200">
+                                                            <Text fontSize="11px" fontWeight="semibold" color="gray.600" textTransform="uppercase" mb={2}>
+                                                                Saved Site Documents ({existingDocs.length})
+                                                            </Text>
+                                                            <SimpleGrid columns={{ base: 1, md: 3 }} spacing={2.5}>
+                                                                {existingDocs.map((doc, idx) => {
+                                                                    const docName = doc.name || doc.url?.split('/').pop() || `Document ${idx + 1}`;
+                                                                    const vis = getDocVisual(docName);
+                                                                    const docUrl = getFileUrl(doc.url);
+                                                                    return (
+                                                                        <Flex
+                                                                            key={doc._id || doc.url || idx}
+                                                                            bg="white"
+                                                                            p={2.5}
+                                                                            borderRadius="md"
+                                                                            border="1px solid"
+                                                                            borderColor="gray.200"
+                                                                            align="center"
+                                                                            justify="space-between"
+                                                                            gap={2}
+                                                                        >
+                                                                            <HStack spacing={2.5} minW={0} flex={1}>
+                                                                                <Center w={8} h={8} borderRadius="md" bg="gray.50" border="1px solid" borderColor="gray.200" flexShrink={0}>
+                                                                                    <Icon as={vis.icon} color="gray.600" w={3.5} h={3.5} />
+                                                                                </Center>
+                                                                                <Box minW={0} flex={1}>
+                                                                                    <Text fontSize="xs" fontWeight="semibold" color="gray.800" isTruncated title={docName}>
+                                                                                        {docName}
+                                                                                    </Text>
+                                                                                    <Text fontSize="10px" color="gray.500">
+                                                                                        {doc.status || 'Saved'}
+                                                                                    </Text>
+                                                                                </Box>
+                                                                            </HStack>
+                                                                            <HStack spacing={1} flexShrink={0}>
+                                                                                {doc.url && (
+                                                                                    <Tooltip label="View document" hasArrow>
+                                                                                        <IconButton
+                                                                                            as="a"
+                                                                                            href={docUrl}
+                                                                                            target="_blank"
+                                                                                            rel="noopener noreferrer"
+                                                                                            aria-label={`View ${docName}`}
+                                                                                            icon={<FaEye />}
+                                                                                            size="xs"
+                                                                                            color="gray.600"
+                                                                                            _hover={{ bg: 'gray.100', color: 'gray.800' }}
+                                                                                            variant="ghost"
+                                                                                            borderRadius="md"
+                                                                                        />
+                                                                                    </Tooltip>
+                                                                                )}
+                                                                                <Tooltip label="Delete document" hasArrow>
+                                                                                    <IconButton
+                                                                                        aria-label={`Delete ${docName}`}
+                                                                                        icon={<FaTrash />}
+                                                                                        size="xs"
+                                                                                        color="gray.500"
+                                                                                        _hover={{ color: 'red.600', bg: 'red.50' }}
+                                                                                        variant="ghost"
+                                                                                        borderRadius="md"
+                                                                                        onClick={() => handleRemoveExistingDoc(doc)}
+                                                                                    />
+                                                                                </Tooltip>
+                                                                            </HStack>
+                                                                        </Flex>
+                                                                    );
+                                                                })}
+                                                            </SimpleGrid>
+                                                        </Box>
+                                                    )}
                                                 </Box>
                                             </FormControl>
 
@@ -9734,9 +11062,13 @@ const SiteMasterForm = () => {
                                                                         </Badge>
                                                                     </Td>
                                                                     <Td>
-                                                                        <VStack align="start" spacing={0}>
+                                                                        <VStack align="start" spacing={0.5}>
                                                                             {s.contactPersons?.slice(0, 1).map((cp, i) => (
-                                                                                <Text key={i} fontSize="xs" fontWeight="bold">{cp.name} • {cp.phone}</Text>
+                                                                                <Box key={i}>
+                                                                                    <Text fontSize="xs" fontWeight="bold">
+                                                                                        {cp.name}{cp.designation ? ` (${cp.designation})` : ''} • {cp.phone}
+                                                                                    </Text>
+                                                                                </Box>
                                                                             ))}
                                                                             {s.contactPersons?.length > 1 && <Text fontSize="10px" color="gray.500">+{s.contactPersons.length - 1} more</Text>}
                                                                         </VStack>
@@ -9911,7 +11243,14 @@ const SiteMasterForm = () => {
                                     {viewSite.contactPersons?.map((cp, i) => (
                                         <HStack key={i} p={2.5} bg="white" borderRadius="xl" justify="space-between" border="1px solid" borderColor="purple.100">
                                             <Box>
-                                                <Text fontSize="xs" fontWeight="bold" color="gray.800">{cp.name}</Text>
+                                                <HStack spacing={2} wrap="wrap">
+                                                    <Text fontSize="xs" fontWeight="bold" color="gray.800">{cp.name}</Text>
+                                                    {cp.designation && (
+                                                        <Badge colorScheme="purple" variant="subtle" fontSize="9px" borderRadius="md" px={1.5}>
+                                                            {cp.designation}
+                                                        </Badge>
+                                                    )}
+                                                </HStack>
                                                 <Text fontSize="xs" color="blue.600">{cp.phone}</Text>
                                             </Box>
                                             {cp.phone && (
