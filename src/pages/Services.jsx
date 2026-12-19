@@ -7525,6 +7525,9 @@ const ClientMasterForm = () => {
     const [showGroupDropdown, setShowGroupDropdown] = useState(false);
     const [customCreatedGroups, setCustomCreatedGroups] = useState([]);
     const groupBoxRef = React.useRef(null);
+    const [showDesignationDropdown, setShowDesignationDropdown] = useState(false);
+    const [customCreatedDesignations, setCustomCreatedDesignations] = useState([]);
+    const designationBoxRef = React.useRef(null);
     const [searchQuery, setSearchQuery] = useState('');
     const [viewMode, setViewMode] = useState('table');
     const [viewClient, setViewClient] = useState(null);
@@ -7605,6 +7608,7 @@ const ClientMasterForm = () => {
         clientName: '',
         clientGroup: '',
         contactPersonName: '',
+        contactPersonDesignation: '',
         panCard: '',
         clientAddress: '',
         pincode: '',
@@ -7675,6 +7679,40 @@ const ClientMasterForm = () => {
         setShowGroupDropdown(false);
     };
 
+    const availableDesignations = useMemo(() => {
+        const seen = new Set();
+        const list = [];
+        const addDesig = (raw) => {
+            const cleaned = String(raw || '').trim();
+            if (!cleaned) return;
+            const key = cleaned.toLowerCase();
+            if (!seen.has(key)) {
+                seen.add(key);
+                list.push(cleaned);
+            }
+        };
+        clients.forEach(c => addDesig(c.contactPerson?.designation || c.contactPersonDesignation));
+        customCreatedDesignations.forEach(addDesig);
+        return list.sort((a, b) => a.localeCompare(b));
+    }, [clients, customCreatedDesignations]);
+
+    const designationSearchTerm = String(formData.contactPersonDesignation || '').trim().toLowerCase();
+    const filteredDesignationOptions = availableDesignations.filter(d =>
+        !designationSearchTerm || d.toLowerCase().includes(designationSearchTerm)
+    );
+    const hasExactDesignationMatch = designationSearchTerm
+        ? availableDesignations.some(d => d.toLowerCase() === designationSearchTerm)
+        : true;
+
+    const selectOrCreateDesignation = (desigValue) => {
+        const trimmed = String(desigValue || '').trim();
+        setFormData(prev => ({ ...prev, contactPersonDesignation: trimmed }));
+        if (trimmed && !availableDesignations.some(d => d.toLowerCase() === trimmed.toLowerCase())) {
+            setCustomCreatedDesignations(prev => [...prev, trimmed]);
+        }
+        setShowDesignationDropdown(false);
+    };
+
     const fetchNextId = async (clientNameParam = '') => {
         const trimmed = String(clientNameParam || '').trim();
         if (!trimmed) {
@@ -7699,6 +7737,9 @@ const ClientMasterForm = () => {
         const handleOutsideClick = (e) => {
             if (groupBoxRef.current && !groupBoxRef.current.contains(e.target)) {
                 setShowGroupDropdown(false);
+            }
+            if (designationBoxRef.current && !designationBoxRef.current.contains(e.target)) {
+                setShowDesignationDropdown(false);
             }
         };
         document.addEventListener('mousedown', handleOutsideClick);
@@ -7744,6 +7785,7 @@ const ClientMasterForm = () => {
         const id = e.target.value;
         resetPincodeLookup();
         setShowGroupDropdown(false);
+        setShowDesignationDropdown(false);
         setEditId(id);
         if (!id) {
             setFormData(EMPTY_CLIENT_FORM);
@@ -7762,6 +7804,7 @@ const ClientMasterForm = () => {
                 clientName: c.clientName || '',
                 clientGroup: c.clientGroup || c.group || '',
                 contactPersonName: c.contactPerson?.name || '',
+                contactPersonDesignation: c.contactPerson?.designation || c.contactPersonDesignation || '',
                 panCard: c.panCard || '',
                 clientAddress: c.clientAddress || '',
                 pincode: c.pincode || '',
@@ -7999,7 +8042,9 @@ const ClientMasterForm = () => {
                     return t;
                 })()
             }));
-            uploadData.append('contactNumbers', JSON.stringify(contactNumbers.filter(n => n.trim() !== '')));
+            const singlePhone = String(contactNumbers[0] || '').trim();
+            uploadData.append('contactPersonPhone', singlePhone);
+            uploadData.append('contactNumbers', JSON.stringify(singlePhone ? [singlePhone] : []));
             // Send emails as JSON array
             const cleanedEmails = emails.filter(e => e.trim() !== '');
             uploadData.append('emails', JSON.stringify(cleanedEmails));
@@ -8026,8 +8071,13 @@ const ClientMasterForm = () => {
                 if (savedGroup && !availableGroups.some(g => g.toLowerCase() === savedGroup.toLowerCase())) {
                     setCustomCreatedGroups(prev => [...prev, savedGroup]);
                 }
+                const savedDesig = String(formData.contactPersonDesignation || '').trim();
+                if (savedDesig && !availableDesignations.some(d => d.toLowerCase() === savedDesig.toLowerCase())) {
+                    setCustomCreatedDesignations(prev => [...prev, savedDesig]);
+                }
                 resetPincodeLookup();
                 setShowGroupDropdown(false);
+                setShowDesignationDropdown(false);
                 setFormData(EMPTY_CLIENT_FORM);
                 setContactNumbers(['']);
                 setEmails(['']);
@@ -8406,45 +8456,13 @@ const ClientMasterForm = () => {
                                                     </HStack>
                                                 </FormControl>
                                                 <FormControl>
-                                                    <FormLabel fontWeight="bold" fontSize="sm">Email Address(es)</FormLabel>
-                                                    <VStack align="stretch" spacing={2}>
-                                                        {emails.map((em, i) => (
-                                                            <HStack key={i} bg="gray.50" p={1} borderRadius="xl" border="1px solid" borderColor="gray.200">
-                                                                <Icon as={FaEnvelope} ml={3} color="orange.500" flexShrink={0} />
-                                                                <Input
-                                                                    type="email"
-                                                                    variant="unstyled"
-                                                                    p={2}
-                                                                    placeholder={i === 0 ? 'accounts@client.com' : 'additional@client.com'}
-                                                                    value={em}
-                                                                    onChange={(e) => handleEmailChange(i, e.target.value)}
-                                                                />
-                                                                {i > 0 && (
-                                                                    <IconButton
-                                                                        icon={<FaTrash />}
-                                                                        size="sm"
-                                                                        colorScheme="red"
-                                                                        variant="ghost"
-                                                                        onClick={() => removeEmail(i)}
-                                                                        flexShrink={0}
-                                                                    />
-                                                                )}
-                                                            </HStack>
-                                                        ))}
-                                                        <Button size="xs" colorScheme="orange" variant="ghost" onClick={addEmail} alignSelf="flex-start" leftIcon={<FaEnvelope />}>
-                                                            + Add Email
-                                                        </Button>
-                                                    </VStack>
+                                                    <FormLabel fontWeight="bold" fontSize="sm">Client Address</FormLabel>
+                                                    <HStack bg="gray.50" p={1} borderRadius="xl" border="1px solid" borderColor="gray.200">
+                                                        <Icon as={FaMapMarkerAlt} ml={3} color="orange.500" />
+                                                        <Input name="clientAddress" variant="unstyled" p={2} placeholder="Full address" value={formData.clientAddress} onChange={handleChange} />
+                                                    </HStack>
                                                 </FormControl>
                                             </SimpleGrid>
-
-                                            <FormControl>
-                                                <FormLabel fontWeight="bold" fontSize="sm">Client Address</FormLabel>
-                                                <HStack bg="gray.50" p={1} borderRadius="xl" border="1px solid" borderColor="gray.200">
-                                                    <Icon as={FaMapMarkerAlt} ml={3} color="orange.500" />
-                                                    <Input name="clientAddress" variant="unstyled" p={2} placeholder="Full address" value={formData.clientAddress} onChange={handleChange} />
-                                                </HStack>
-                                            </FormControl>
 
                                             <SimpleGrid columns={{ base: 1, md: 3 }} spacing={6}>
                                                 <FormControl>
@@ -8486,19 +8504,200 @@ const ClientMasterForm = () => {
                                                 </FormControl>
                                             </SimpleGrid>
 
-                                            <Box bg="orange.50" p={4} borderRadius="xl" border="1px solid" borderColor="orange.200">
-                                                <FormLabel fontWeight="bold" fontSize="sm" color="orange.800">Primary Contact Person</FormLabel>
+                                            <Box bg="gray.50" p={4} borderRadius="lg" border="1px solid" borderColor="gray.200">
+                                                <Text fontSize="xs" fontWeight="700" color="gray.700" textTransform="uppercase" letterSpacing="wide" mb={3}>
+                                                    Primary Contact
+                                                </Text>
                                                 <SimpleGrid columns={{ base: 1, md: 2 }} spacing={4}>
-                                                    <Input name="contactPersonName" placeholder="Full Name" value={formData.contactPersonName || ''} onChange={handleChange} borderRadius="xl" bg="white" size="md" />
-                                                    <VStack align="stretch" spacing={2}>
-                                                        {contactNumbers.map((num, i) => (
-                                                            <HStack key={i}>
-                                                                <Input placeholder="Phone Number" value={num} onChange={(e) => handleContactNumberChange(i, e.target.value)} borderRadius="xl" bg="white" size="md" />
-                                                                {i > 0 && <IconButton icon={<FaTrash />} size="sm" colorScheme="red" variant="ghost" onClick={() => removeContactNumber(i)} />}
-                                                            </HStack>
-                                                        ))}
-                                                        <Button size="xs" colorScheme="orange" variant="ghost" onClick={addContactNumber} alignSelf="flex-start">+ Add Phone Number</Button>
-                                                    </VStack>
+                                                    <FormControl>
+                                                        <FormLabel fontSize="xs" fontWeight="600" color="gray.700" mb={1}>Full Name</FormLabel>
+                                                        <Input
+                                                            name="contactPersonName"
+                                                            placeholder="Full Name"
+                                                            value={formData.contactPersonName || ''}
+                                                            onChange={handleChange}
+                                                            borderRadius="md"
+                                                            bg="white"
+                                                            borderColor="gray.300"
+                                                            size="sm"
+                                                            h="38px"
+                                                        />
+                                                    </FormControl>
+
+                                                    <FormControl ref={designationBoxRef} position="relative">
+                                                        <FormLabel fontSize="xs" fontWeight="600" color="gray.700" mb={1}>Designation</FormLabel>
+                                                        <HStack
+                                                            h="38px"
+                                                            bg="white"
+                                                            px={2.5}
+                                                            borderRadius="md"
+                                                            border="1px solid"
+                                                            borderColor={showDesignationDropdown ? 'gray.600' : 'gray.300'}
+                                                        >
+                                                            <Icon as={FaUserTie} color="gray.500" boxSize={3.5} flexShrink={0} />
+                                                            <Input
+                                                                name="contactPersonDesignation"
+                                                                variant="unstyled"
+                                                                fontSize="sm"
+                                                                placeholder="Select or add designation..."
+                                                                value={formData.contactPersonDesignation || ''}
+                                                                onFocus={() => setShowDesignationDropdown(true)}
+                                                                onChange={(e) => {
+                                                                    handleChange(e);
+                                                                    setShowDesignationDropdown(true);
+                                                                }}
+                                                                onKeyDown={(e) => {
+                                                                    if (e.key === 'Enter' && formData.contactPersonDesignation?.trim()) {
+                                                                        e.preventDefault();
+                                                                        selectOrCreateDesignation(formData.contactPersonDesignation);
+                                                                    } else if (e.key === 'Escape') {
+                                                                        setShowDesignationDropdown(false);
+                                                                    }
+                                                                }}
+                                                                autoComplete="off"
+                                                            />
+                                                            {formData.contactPersonDesignation && (
+                                                                <IconButton
+                                                                    aria-label="Clear designation"
+                                                                    icon={<FaTimes size="10px" />}
+                                                                    size="xs"
+                                                                    variant="ghost"
+                                                                    color="gray.500"
+                                                                    onClick={() => {
+                                                                        setFormData(prev => ({ ...prev, contactPersonDesignation: '' }));
+                                                                        setShowDesignationDropdown(true);
+                                                                    }}
+                                                                />
+                                                            )}
+                                                            <IconButton
+                                                                aria-label="Toggle designation list"
+                                                                icon={<Icon as={FaChevronDown} boxSize={3} />}
+                                                                size="xs"
+                                                                variant="ghost"
+                                                                color="gray.600"
+                                                                onClick={() => setShowDesignationDropdown(prev => !prev)}
+                                                            />
+                                                        </HStack>
+
+                                                        {showDesignationDropdown && (
+                                                            <Box
+                                                                position="absolute"
+                                                                top="100%"
+                                                                left={0}
+                                                                right={0}
+                                                                mt={1}
+                                                                bg="white"
+                                                                borderRadius="md"
+                                                                boxShadow="lg"
+                                                                border="1px solid"
+                                                                borderColor="gray.300"
+                                                                zIndex={40}
+                                                                maxH="210px"
+                                                                overflowY="auto"
+                                                            >
+                                                                {filteredDesignationOptions.map((desig) => {
+                                                                    const isSelected = String(formData.contactPersonDesignation || '').trim().toLowerCase() === desig.toLowerCase();
+                                                                    return (
+                                                                        <Flex
+                                                                            key={desig}
+                                                                            px={3}
+                                                                            py={2}
+                                                                            align="center"
+                                                                            justify="space-between"
+                                                                            cursor="pointer"
+                                                                            bg={isSelected ? 'gray.100' : 'white'}
+                                                                            _hover={{ bg: 'gray.50' }}
+                                                                            onMouseDown={(e) => {
+                                                                                e.preventDefault();
+                                                                                selectOrCreateDesignation(desig);
+                                                                            }}
+                                                                        >
+                                                                            <Text fontSize="xs" fontWeight={isSelected ? '700' : '500'} color="gray.800" isTruncated>
+                                                                                {desig}
+                                                                            </Text>
+                                                                            {isSelected && <Icon as={FaCheck} boxSize={3} color="gray.700" />}
+                                                                        </Flex>
+                                                                    );
+                                                                })}
+                                                                {!hasExactDesignationMatch && formData.contactPersonDesignation?.trim() && (
+                                                                    <Flex
+                                                                        px={3}
+                                                                        py={2}
+                                                                        align="center"
+                                                                        gap={2}
+                                                                        cursor="pointer"
+                                                                        bg="gray.50"
+                                                                        borderTop={filteredDesignationOptions.length > 0 ? '1px solid' : 'none'}
+                                                                        borderColor="gray.200"
+                                                                        _hover={{ bg: 'gray.100' }}
+                                                                        onMouseDown={(e) => {
+                                                                            e.preventDefault();
+                                                                            selectOrCreateDesignation(formData.contactPersonDesignation);
+                                                                        }}
+                                                                    >
+                                                                        <Icon as={FaPlus} boxSize={3} color="gray.700" />
+                                                                        <Text fontSize="xs" fontWeight="700" color="gray.800" isTruncated>
+                                                                            Add &quot;{formData.contactPersonDesignation.trim()}&quot;
+                                                                        </Text>
+                                                                    </Flex>
+                                                                )}
+                                                                {filteredDesignationOptions.length === 0 && !formData.contactPersonDesignation?.trim() && (
+                                                                    <Text px={3} py={2.5} fontSize="xs" color="gray.500">
+                                                                        No designations yet — type to add one
+                                                                    </Text>
+                                                                )}
+                                                            </Box>
+                                                        )}
+                                                    </FormControl>
+
+                                                    <FormControl>
+                                                        <FormLabel fontSize="xs" fontWeight="600" color="gray.700" mb={1}>Contact Number</FormLabel>
+                                                        <Input
+                                                            placeholder="Phone Number"
+                                                            value={contactNumbers[0] || ''}
+                                                            onChange={(e) => setContactNumbers([e.target.value])}
+                                                            borderRadius="md"
+                                                            bg="white"
+                                                            borderColor="gray.300"
+                                                            size="sm"
+                                                            h="38px"
+                                                        />
+                                                    </FormControl>
+
+                                                    <FormControl>
+                                                        <FormLabel fontSize="xs" fontWeight="600" color="gray.700" mb={1}>Email ID(s)</FormLabel>
+                                                        <VStack align="stretch" spacing={2}>
+                                                            {emails.map((em, i) => (
+                                                                <HStack key={i}>
+                                                                    <Input
+                                                                        type="email"
+                                                                        placeholder={i === 0 ? 'accounts@client.com' : 'additional@client.com'}
+                                                                        value={em}
+                                                                        onChange={(e) => handleEmailChange(i, e.target.value)}
+                                                                        borderRadius="md"
+                                                                        bg="white"
+                                                                        borderColor="gray.300"
+                                                                        size="sm"
+                                                                        h="38px"
+                                                                    />
+                                                                    {i > 0 && (
+                                                                        <IconButton
+                                                                            aria-label="Remove email"
+                                                                            icon={<FaTrash />}
+                                                                            size="xs"
+                                                                            color="gray.500"
+                                                                            _hover={{ color: 'red.600', bg: 'red.50' }}
+                                                                            variant="ghost"
+                                                                            onClick={() => removeEmail(i)}
+                                                                        />
+                                                                    )}
+                                                                </HStack>
+                                                            ))}
+                                                            <Button size="xs" variant="outline" colorScheme="gray" bg="white" borderColor="gray.300" onClick={addEmail} alignSelf="flex-start">
+                                                                + Add Email ID
+                                                            </Button>
+                                                        </VStack>
+                                                    </FormControl>
                                                 </SimpleGrid>
                                             </Box>
 
@@ -8769,48 +8968,44 @@ const ClientMasterForm = () => {
                                         </Flex>
 
                                         {viewMode === 'table' ? (
-                                            <Box overflow="hidden" w="full" bg="white" borderRadius="2xl" boxShadow="sm" border="1px solid" borderColor="gray.200">
+                                            <Box overflow="hidden" w="full" bg="white" borderRadius="xl" boxShadow="sm" border="1px solid" borderColor="gray.200">
                                                 <TableContainer overflowX="auto" sx={{ WebkitOverflowScrolling: 'touch' }}>
                                                     <Table variant="simple" size="sm">
                                                         <Thead bg="gray.50">
                                                             <Tr>
-                                                                <Th fontSize="10px" fontWeight="black" color="gray.600">ID</Th>
-                                                                <Th fontSize="10px" fontWeight="black" color="gray.600">CLIENT NAME</Th>
-                                                                <Th fontSize="10px" fontWeight="black" color="gray.600">GROUP</Th>
-                                                                <Th fontSize="10px" fontWeight="black" color="gray.600">CONTACT PERSON</Th>
-                                                                <Th fontSize="10px" fontWeight="black" color="gray.600">PHONE</Th>
-                                                                <Th fontSize="10px" fontWeight="black" color="gray.600">DISTRICT</Th>
-                                                                <Th fontSize="10px" fontWeight="black" color="gray.600">GST NO</Th>
-                                                                <Th fontSize="10px" fontWeight="black" color="gray.600" textAlign="center">ACTIONS</Th>
+                                                                <Th fontSize="10px" fontWeight="bold" color="gray.600" w="60px" textAlign="center">SR NO</Th>
+                                                                <Th fontSize="10px" fontWeight="bold" color="gray.600">ID</Th>
+                                                                <Th fontSize="10px" fontWeight="bold" color="gray.600">CLIENT NAME</Th>
+                                                                <Th fontSize="10px" fontWeight="bold" color="gray.600">GROUP</Th>
+                                                                <Th fontSize="10px" fontWeight="bold" color="gray.600">GST</Th>
+                                                                <Th fontSize="10px" fontWeight="bold" color="gray.600" textAlign="center">ACTIONS</Th>
                                                             </Tr>
                                                         </Thead>
                                                         <Tbody>
                                                             {filteredClients.map((c, idx) => (
-                                                                <Tr key={c._id} bg={idx % 2 === 0 ? "white" : "gray.50"} _hover={{ bg: "orange.50" }} transition="background 0.2s">
-                                                                    <Td fontWeight="bold" color="orange.600" fontSize="xs">{c.clientId}</Td>
+                                                                <Tr key={c._id} bg={idx % 2 === 0 ? "white" : "gray.50"} _hover={{ bg: "gray.100" }} transition="background 0.15s">
+                                                                    <Td fontSize="xs" fontWeight="semibold" color="gray.600" textAlign="center">{idx + 1}</Td>
+                                                                    <Td fontWeight="bold" color="gray.800" fontFamily="mono" fontSize="xs">{c.clientId}</Td>
                                                                     <Td fontWeight="bold" fontSize="xs" color="gray.800">{c.clientName}</Td>
                                                                     <Td fontSize="xs" color="gray.700">
                                                                         {c.clientGroup ? (
-                                                                            <Badge colorScheme="purple" variant="subtle" borderRadius="md" fontSize="9px">
+                                                                            <Badge colorScheme="gray" variant="subtle" borderRadius="md" fontSize="10px" px={2} py={0.5}>
                                                                                 {c.clientGroup}
                                                                             </Badge>
                                                                         ) : <Text fontSize="10px" color="gray.400">—</Text>}
                                                                     </Td>
-                                                                    <Td fontSize="xs" color="gray.700">{c.contactPersonName || c.contactPerson?.name || '—'}</Td>
-                                                                    <Td fontSize="xs" fontWeight="medium">{c.contactPersonPhone || c.contactPerson?.phone || (c.contactNumbers && c.contactNumbers[0]) || '—'}</Td>
-                                                                    <Td fontSize="xs" color="gray.700">{c.district || '—'}</Td>
                                                                     <Td>
                                                                         {c.gstNo ? (
-                                                                            <Badge colorScheme="blue" variant="subtle" borderRadius="md" fontSize="9px">
+                                                                            <Text fontSize="xs" fontFamily="mono" fontWeight="semibold" color="gray.700">
                                                                                 {c.gstNo}
-                                                                            </Badge>
+                                                                            </Text>
                                                                         ) : <Text fontSize="10px" color="gray.400">—</Text>}
                                                                     </Td>
                                                                     <Td textAlign="center">
                                                                         <HStack justify="center" spacing={1.5}>
-                                                                            <IconButton aria-label="View" size="xs" colorScheme="teal" variant="solid" borderRadius="lg" icon={<Icon as={FaEye} />} onClick={() => handleOpenViewClient(c)} />
-                                                                            <IconButton aria-label="Edit" size="xs" colorScheme="blue" variant="solid" borderRadius="lg" icon={<Icon as={FaEdit} />} onClick={() => handleSelectClient({ target: { value: c._id } })} />
-                                                                            <IconButton aria-label="Delete" size="xs" colorScheme="red" variant="ghost" borderRadius="lg" icon={<Icon as={FaTrash} />} onClick={() => handleDelete(c._id)} />
+                                                                            <IconButton aria-label="View" size="xs" colorScheme="teal" variant="solid" borderRadius="md" icon={<Icon as={FaEye} />} onClick={() => handleOpenViewClient(c)} />
+                                                                            <IconButton aria-label="Edit" size="xs" colorScheme="blue" variant="solid" borderRadius="md" icon={<Icon as={FaEdit} />} onClick={() => handleSelectClient({ target: { value: c._id } })} />
+                                                                            <IconButton aria-label="Delete" size="xs" colorScheme="red" variant="ghost" borderRadius="md" icon={<Icon as={FaTrash} />} onClick={() => handleDelete(c._id)} />
                                                                         </HStack>
                                                                     </Td>
                                                                 </Tr>
@@ -8916,8 +9111,22 @@ const ClientMasterForm = () => {
                 scrollBehavior="inside"
             >
                 <ModalOverlay backdropFilter="blur(6px)" bg="blackAlpha.600" />
-                <ModalContent borderRadius="xl" overflow="hidden" boxShadow="2xl" border="1px solid" borderColor="gray.300" m={{ base: 3, md: 6 }}>
-                    <ModalHeader p={0}>
+                <ModalContent
+                    borderRadius="xl"
+                    overflow="hidden"
+                    boxShadow="2xl"
+                    border="1px solid"
+                    borderColor="gray.300"
+                    w={{ base: '95vw', lg: '1080px' }}
+                    maxW="95vw"
+                    h={{ base: '88vh', md: '84vh' }}
+                    maxH="90vh"
+                    mx="auto"
+                    my={4}
+                    display="flex"
+                    flexDirection="column"
+                >
+                    <ModalHeader p={0} flexShrink={0}>
                         {/* ── Top Client Header Banner (Desktop Clean Slate, EmployeeMaster layout) ── */}
                         <Box bg="#1E293B" px={{ base: 4, md: 6 }} py={{ base: 4, md: 5 }} color="white" borderBottom="1px solid" borderColor="gray.700">
                             <Flex justify="space-between" align="flex-start" gap={4}>
@@ -9078,7 +9287,7 @@ const ClientMasterForm = () => {
                         </Box>
                     </ModalHeader>
 
-                    <ModalBody p={{ base: 4, md: 6 }} bg="white">
+                    <ModalBody p={{ base: 4, md: 6 }} bg="white" flex={1} overflowY="auto">
                         {viewClient && (
                             <Box>
                                 {clientViewLoading && (
@@ -9512,6 +9721,11 @@ const ClientMasterForm = () => {
                                                     <Text fontSize="xs" fontWeight="700" color="gray.800" mt={1}>
                                                         {viewClient.contactPersonName || viewClient.contactPerson?.name || '—'}
                                                     </Text>
+                                                    {(viewClient.contactPerson?.designation || viewClient.contactPersonDesignation) && (
+                                                        <Text fontSize="11px" color="gray.600" fontWeight="600" mt={0.5}>
+                                                            {viewClient.contactPerson?.designation || viewClient.contactPersonDesignation}
+                                                        </Text>
+                                                    )}
                                                     <Text fontSize="10px" color="gray.500" mt={0.5}>
                                                         Ref No: {viewClient.refNo || '—'}
                                                     </Text>
@@ -9791,7 +10005,7 @@ const ClientMasterForm = () => {
                         )}
                     </ModalBody>
 
-                    <ModalFooter bg="gray.50" borderTop="1px solid" borderColor="gray.200">
+                    <ModalFooter bg="gray.50" borderTop="1px solid" borderColor="gray.200" flexShrink={0}>
                         <Button
                             size="sm"
                             variant="outline"
@@ -9859,10 +10073,14 @@ const SiteMasterForm = () => {
     const [formData, setFormData] = useState({
         client: '',
         siteName: '',
+        workForAppley: '',
         siteAddress: '',
         siteLocation: '',
         status: 'Active'
     });
+    const [showWorkTypeDropdown, setShowWorkTypeDropdown] = useState(false);
+    const [customCreatedWorkTypes, setCustomCreatedWorkTypes] = useState([]);
+    const workTypeBoxRef = useRef(null);
     const [ledgerItems, setLedgerItems] = useState([]);
     const [ledgerDetailsMap, setLedgerDetailsMap] = useState({});
     const [currentLedgerForm, setCurrentLedgerForm] = useState({
@@ -9889,10 +10107,47 @@ const SiteMasterForm = () => {
             if (clientDropdownRef.current && !clientDropdownRef.current.contains(event.target)) {
                 setShowClientDropdown(false);
             }
+            if (workTypeBoxRef.current && !workTypeBoxRef.current.contains(event.target)) {
+                setShowWorkTypeDropdown(false);
+            }
         };
         document.addEventListener('mousedown', handleOutsideClientClick);
         return () => document.removeEventListener('mousedown', handleOutsideClientClick);
     }, []);
+
+    const availableWorkTypes = useMemo(() => {
+        const seen = new Set();
+        const list = [];
+        const addType = (raw) => {
+            const cleaned = String(raw || '').trim();
+            if (!cleaned) return;
+            const key = cleaned.toLowerCase();
+            if (!seen.has(key)) {
+                seen.add(key);
+                list.push(cleaned);
+            }
+        };
+        allSites.forEach(s => addType(s.workForAppley));
+        customCreatedWorkTypes.forEach(addType);
+        return list.sort((a, b) => a.localeCompare(b));
+    }, [allSites, customCreatedWorkTypes]);
+
+    const workTypeSearchTerm = String(formData.workForAppley || '').trim().toLowerCase();
+    const filteredWorkTypeOptions = availableWorkTypes.filter(w =>
+        !workTypeSearchTerm || w.toLowerCase().includes(workTypeSearchTerm)
+    );
+    const hasExactWorkTypeMatch = workTypeSearchTerm
+        ? availableWorkTypes.some(w => w.toLowerCase() === workTypeSearchTerm)
+        : true;
+
+    const selectOrCreateWorkType = (typeValue) => {
+        const trimmed = String(typeValue || '').trim();
+        setFormData(prev => ({ ...prev, workForAppley: trimmed }));
+        if (trimmed && !availableWorkTypes.some(w => w.toLowerCase() === trimmed.toLowerCase())) {
+            setCustomCreatedWorkTypes(prev => [...prev, trimmed]);
+        }
+        setShowWorkTypeDropdown(false);
+    };
 
     const selectedClientObj = useMemo(() => {
         return clients.find(c => String(c._id) === String(formData.client)) || null;
@@ -9903,11 +10158,20 @@ const SiteMasterForm = () => {
         const selectedLabel = selectedClientObj ? `${selectedClientObj.clientId} - ${selectedClientObj.clientName}`.toLowerCase() : '';
         const matches = !q || (selectedLabel && q === selectedLabel)
             ? [...clients]
-            : clients.filter(c =>
-                (c.clientId || '').toLowerCase().includes(q) ||
-                (c.clientName || '').toLowerCase().includes(q) ||
-                (c.clientGroup || '').toLowerCase().includes(q)
-            );
+            : clients.filter(c => {
+                const phoneStr = String(
+                    (Array.isArray(c.contactNumbers) && c.contactNumbers.join(' ')) ||
+                    c.contactPerson?.phone ||
+                    c.contactPersonPhone ||
+                    ''
+                ).toLowerCase();
+                return (
+                    (c.clientId || '').toLowerCase().includes(q) ||
+                    (c.clientName || '').toLowerCase().includes(q) ||
+                    (c.clientGroup || '').toLowerCase().includes(q) ||
+                    phoneStr.includes(q)
+                );
+            });
         return matches.sort((a, b) => {
             const idCmp = String(a.clientId || '').localeCompare(String(b.clientId || ''), undefined, { numeric: true, sensitivity: 'base' });
             if (idCmp !== 0) return idCmp;
@@ -9964,15 +10228,10 @@ const SiteMasterForm = () => {
             toast({ title: 'Ledger Name required', status: 'warning', duration: 2000 });
             return;
         }
-        if (currentLedgerForm.amount === '' || currentLedgerForm.amount === null) {
-            toast({ title: 'Amount required', status: 'warning', duration: 2000 });
-            return;
-        }
-
         const newItem = {
             ledger: currentLedgerForm.ledger.trim(),
             shortName: currentLedgerForm.shortName.trim(),
-            amount: Number(currentLedgerForm.amount),
+            amount: Number(currentLedgerForm.amount) || 0,
             hsnSac: currentLedgerForm.hsnSac.trim()
         };
 
@@ -10169,7 +10428,12 @@ const SiteMasterForm = () => {
 
             if (response.data.success) {
                 toast({ title: editId ? "Updated" : "Success", description: editId ? "Site record updated" : "Site record stored successfully", status: "success", duration: 3000 });
-                setFormData({ client: '', siteName: '', siteAddress: '', siteLocation: '', status: 'Active' });
+                const savedWorkType = String(formData.workForAppley || '').trim();
+                if (savedWorkType && !availableWorkTypes.some(w => w.toLowerCase() === savedWorkType.toLowerCase())) {
+                    setCustomCreatedWorkTypes(prev => [...prev, savedWorkType]);
+                }
+                setFormData({ client: '', siteName: '', workForAppley: '', siteAddress: '', siteLocation: '', status: 'Active' });
+                setShowWorkTypeDropdown(false);
                 setClientSearchText('');
                 setShowClientDropdown(false);
                 setLedgerItems([]);
@@ -10198,10 +10462,12 @@ const SiteMasterForm = () => {
         setFormData({
             client: clientIdVal,
             siteName: (s.siteName || '').toUpperCase(),
+            workForAppley: s.workForAppley || '',
             siteAddress: s.siteAddress || '',
             siteLocation: s.siteLocation || '',
             status: normalizeSiteStatus(s.status)
         });
+        setShowWorkTypeDropdown(false);
         setClientSearchText(clientLabel);
         setShowClientDropdown(false);
         setNextSiteId('');
@@ -10256,6 +10522,7 @@ const SiteMasterForm = () => {
             !tableSearch ||
             s.siteName?.toLowerCase().includes(q) ||
             s.siteId?.toLowerCase().includes(q) ||
+            s.workForAppley?.toLowerCase().includes(q) ||
             s.siteAddress?.toLowerCase().includes(q) ||
             s.client?.clientName?.toLowerCase().includes(q) ||
             sStatus.toLowerCase().includes(q);
@@ -10324,7 +10591,8 @@ const SiteMasterForm = () => {
                                     flexShrink={0}
                                     onClick={() => {
                                         setEditId('');
-                                        setFormData({ client: '', siteName: '', siteAddress: '', siteLocation: '', status: 'Active' });
+                                        setFormData({ client: '', siteName: '', workForAppley: '', siteAddress: '', siteLocation: '', status: 'Active' });
+                                        setShowWorkTypeDropdown(false);
                                         setClientSearchText('');
                                         setShowClientDropdown(false);
                                         setNextSiteId('');
@@ -10375,7 +10643,7 @@ const SiteMasterForm = () => {
                                     <form onSubmit={handleSubmit} onKeyDown={(e) => { if (e.key === 'Enter') e.preventDefault(); }}>
                                         <VStack spacing={6} align="stretch">
                                             <SimpleGrid columns={{ base: 1, md: 2 }} spacing={6}>
-                                                <FormControl isRequired>
+                                                <FormControl isRequired minW={0} w="full">
                                                     <Flex justify="space-between" align="center" mb={1.5}>
                                                         <FormLabel fontWeight="semibold" fontSize="sm" color="gray.700" mb={0}>Select Client</FormLabel>
                                                         {!editId && nextSiteId && (
@@ -10384,9 +10652,11 @@ const SiteMasterForm = () => {
                                                             </Box>
                                                         )}
                                                     </Flex>
-                                                    <Box ref={clientDropdownRef} position="relative">
+                                                    <Box ref={clientDropdownRef} position="relative" w="full" minW={0} maxW="100%">
                                                         <Flex
                                                             align="center"
+                                                            w="full"
+                                                            minW={0}
                                                             bg="white"
                                                             border="1px solid"
                                                             borderColor={showClientDropdown ? 'gray.600' : 'gray.300'}
@@ -10400,6 +10670,8 @@ const SiteMasterForm = () => {
                                                             <Input
                                                                 variant="unstyled"
                                                                 size="sm"
+                                                                flex={1}
+                                                                minW={0}
                                                                 placeholder="Search client by ID, name or group..."
                                                                 value={
                                                                     showClientDropdown
@@ -10454,6 +10726,8 @@ const SiteMasterForm = () => {
                                                                 top="calc(100% + 4px)"
                                                                 left={0}
                                                                 right={0}
+                                                                w="full"
+                                                                maxW="100%"
                                                                 zIndex={60}
                                                                 bg="white"
                                                                 borderRadius="md"
@@ -10467,19 +10741,20 @@ const SiteMasterForm = () => {
                                                                         {filteredClientOptions.length} client{filteredClientOptions.length === 1 ? '' : 's'} (sorted by ID)
                                                                     </Text>
                                                                     <Text fontSize="11px" color="gray.500">
-                                                                        ID • Name • Group
+                                                                        ID • Contact / Name • Group
                                                                     </Text>
                                                                 </Flex>
-                                                                <VStack align="stretch" spacing={0} maxH="260px" overflowY="auto">
+                                                                <VStack align="stretch" spacing={0} maxH="260px" overflowY="auto" overflowX="hidden">
                                                                     {filteredClientOptions.length > 0 ? filteredClientOptions.map(c => {
                                                                         const isSelected = String(c._id) === String(formData.client);
+                                                                        const clientPhone = (Array.isArray(c.contactNumbers) && c.contactNumbers[0]) || c.contactPerson?.phone || c.contactPersonPhone || '';
                                                                         return (
-                                                                            <Flex
+                                                                            <VStack
                                                                                 key={c._id}
                                                                                 px={3}
                                                                                 py={2}
-                                                                                align="center"
-                                                                                justify="space-between"
+                                                                                align="stretch"
+                                                                                spacing={1}
                                                                                 cursor="pointer"
                                                                                 bg={isSelected ? 'gray.100' : 'white'}
                                                                                 _hover={{ bg: 'gray.50' }}
@@ -10490,35 +10765,56 @@ const SiteMasterForm = () => {
                                                                                     handleSelectClient(c);
                                                                                 }}
                                                                             >
-                                                                                <Flex align="center" gap={3} minW={0} flex={1}>
-                                                                                    <Text
-                                                                                        fontSize="xs"
-                                                                                        fontWeight="semibold"
-                                                                                        fontFamily="mono"
-                                                                                        color="gray.700"
-                                                                                        bg="gray.100"
-                                                                                        border="1px solid"
-                                                                                        borderColor="gray.200"
-                                                                                        px={2}
-                                                                                        py={0.5}
-                                                                                        borderRadius="sm"
-                                                                                        flexShrink={0}
-                                                                                        minW="74px"
-                                                                                        textAlign="center"
-                                                                                    >
-                                                                                        {c.clientId}
-                                                                                    </Text>
-                                                                                    <Text fontSize="sm" fontWeight={isSelected ? 'semibold' : 'medium'} color="gray.800" isTruncated flex={1}>
-                                                                                        {c.clientName}
-                                                                                    </Text>
-                                                                                    {c.clientGroup && (
-                                                                                        <Text fontSize="11px" color="gray.500" isTruncated maxW="160px" flexShrink={0}>
-                                                                                            {c.clientGroup}
+                                                                                <Flex justify="space-between" align="center" gap={2} w="full" minW={0}>
+                                                                                    <HStack spacing={2} minW={0} flex={1}>
+                                                                                        <Text
+                                                                                            fontSize="xs"
+                                                                                            fontWeight="semibold"
+                                                                                            fontFamily="mono"
+                                                                                            color="gray.700"
+                                                                                            bg="gray.100"
+                                                                                            border="1px solid"
+                                                                                            borderColor="gray.200"
+                                                                                            px={2}
+                                                                                            py={0.5}
+                                                                                            borderRadius="sm"
+                                                                                            flexShrink={0}
+                                                                                        >
+                                                                                            {c.clientId}
                                                                                         </Text>
-                                                                                    )}
+                                                                                        {clientPhone && (
+                                                                                            <HStack spacing={1} minW={0}>
+                                                                                                <Icon as={FaPhoneAlt} fontSize="10px" color="gray.400" flexShrink={0} />
+                                                                                                <Text fontSize="xs" fontFamily="mono" color="gray.600" isTruncated>
+                                                                                                    {clientPhone}
+                                                                                                </Text>
+                                                                                            </HStack>
+                                                                                        )}
+                                                                                    </HStack>
+                                                                                    <HStack spacing={1.5} flexShrink={0} maxW="45%">
+                                                                                        {c.clientGroup && (
+                                                                                            <Text
+                                                                                                fontSize="11px"
+                                                                                                color="gray.600"
+                                                                                                bg="gray.50"
+                                                                                                border="1px solid"
+                                                                                                borderColor="gray.200"
+                                                                                                px={1.5}
+                                                                                                py={0.5}
+                                                                                                borderRadius="sm"
+                                                                                                isTruncated
+                                                                                                title={c.clientGroup}
+                                                                                            >
+                                                                                                {c.clientGroup}
+                                                                                            </Text>
+                                                                                        )}
+                                                                                        {isSelected && <Icon as={FaCheck} color="gray.700" fontSize="xs" flexShrink={0} />}
+                                                                                    </HStack>
                                                                                 </Flex>
-                                                                                {isSelected && <Icon as={FaCheck} color="gray.700" fontSize="xs" ml={2} flexShrink={0} />}
-                                                                            </Flex>
+                                                                                <Text fontSize="sm" fontWeight={isSelected ? 'semibold' : 'medium'} color="gray.800" w="full" wordBreak="break-word">
+                                                                                    {c.clientName}
+                                                                                </Text>
+                                                                            </VStack>
                                                                         );
                                                                     }) : (
                                                                         <Box px={4} py={4} textAlign="center">
@@ -10539,10 +10835,135 @@ const SiteMasterForm = () => {
                                                 </FormControl>
                                             </SimpleGrid>
 
-                                            <SimpleGrid columns={{ base: 1, md: 2 }} spacing={6}>
+                                            <SimpleGrid columns={{ base: 1, md: 3 }} spacing={6}>
                                                 <FormControl>
                                                     <FormLabel fontWeight="bold" fontSize="sm">Site Address</FormLabel>
                                                     <Input name="siteAddress" placeholder="Physical location/address" value={formData.siteAddress} onChange={handleChange} borderRadius="xl" size="md" />
+                                                </FormControl>
+                                                <FormControl ref={workTypeBoxRef} position="relative">
+                                                    <FormLabel fontWeight="semibold" fontSize="sm" color="gray.700">Type of Work</FormLabel>
+                                                    <HStack
+                                                        h="40px"
+                                                        bg="white"
+                                                        px={3}
+                                                        borderRadius="md"
+                                                        border="1px solid"
+                                                        borderColor={showWorkTypeDropdown ? 'gray.600' : 'gray.300'}
+                                                    >
+                                                        <Icon as={FaWrench} color="gray.400" boxSize={3.5} flexShrink={0} />
+                                                        <Input
+                                                            name="workForAppley"
+                                                            variant="unstyled"
+                                                            fontSize="sm"
+                                                            placeholder="Select or add type of work..."
+                                                            value={formData.workForAppley || ''}
+                                                            onFocus={() => setShowWorkTypeDropdown(true)}
+                                                            onChange={(e) => {
+                                                                handleChange(e);
+                                                                setShowWorkTypeDropdown(true);
+                                                            }}
+                                                            onKeyDown={(e) => {
+                                                                if (e.key === 'Enter' && formData.workForAppley?.trim()) {
+                                                                    e.preventDefault();
+                                                                    selectOrCreateWorkType(formData.workForAppley);
+                                                                } else if (e.key === 'Escape') {
+                                                                    setShowWorkTypeDropdown(false);
+                                                                }
+                                                            }}
+                                                            autoComplete="off"
+                                                        />
+                                                        {formData.workForAppley && (
+                                                            <IconButton
+                                                                aria-label="Clear type of work"
+                                                                icon={<FaTimes size="10px" />}
+                                                                size="xs"
+                                                                variant="ghost"
+                                                                color="gray.500"
+                                                                onClick={() => {
+                                                                    setFormData(prev => ({ ...prev, workForAppley: '' }));
+                                                                    setShowWorkTypeDropdown(true);
+                                                                }}
+                                                            />
+                                                        )}
+                                                        <IconButton
+                                                            aria-label="Toggle type of work list"
+                                                            icon={<Icon as={FaChevronDown} boxSize={3} />}
+                                                            size="xs"
+                                                            variant="ghost"
+                                                            color="gray.600"
+                                                            onClick={() => setShowWorkTypeDropdown(prev => !prev)}
+                                                        />
+                                                    </HStack>
+
+                                                    {showWorkTypeDropdown && (
+                                                        <Box
+                                                            position="absolute"
+                                                            top="100%"
+                                                            left={0}
+                                                            right={0}
+                                                            mt={1}
+                                                            bg="white"
+                                                            borderRadius="md"
+                                                            boxShadow="lg"
+                                                            border="1px solid"
+                                                            borderColor="gray.300"
+                                                            zIndex={45}
+                                                            maxH="220px"
+                                                            overflowY="auto"
+                                                        >
+                                                            {filteredWorkTypeOptions.map((wt) => {
+                                                                const isSelected = String(formData.workForAppley || '').trim().toLowerCase() === wt.toLowerCase();
+                                                                return (
+                                                                    <Flex
+                                                                        key={wt}
+                                                                        px={3}
+                                                                        py={2}
+                                                                        align="center"
+                                                                        justify="space-between"
+                                                                        cursor="pointer"
+                                                                        bg={isSelected ? 'gray.100' : 'white'}
+                                                                        _hover={{ bg: 'gray.50' }}
+                                                                        onMouseDown={(e) => {
+                                                                            e.preventDefault();
+                                                                            selectOrCreateWorkType(wt);
+                                                                        }}
+                                                                    >
+                                                                        <Text fontSize="xs" fontWeight={isSelected ? '700' : '500'} color="gray.800" isTruncated>
+                                                                            {wt}
+                                                                        </Text>
+                                                                        {isSelected && <Icon as={FaCheck} boxSize={3} color="gray.700" />}
+                                                                    </Flex>
+                                                                );
+                                                            })}
+                                                            {!hasExactWorkTypeMatch && formData.workForAppley?.trim() && (
+                                                                <Flex
+                                                                    px={3}
+                                                                    py={2}
+                                                                    align="center"
+                                                                    gap={2}
+                                                                    cursor="pointer"
+                                                                    bg="gray.50"
+                                                                    borderTop={filteredWorkTypeOptions.length > 0 ? '1px solid' : 'none'}
+                                                                    borderColor="gray.200"
+                                                                    _hover={{ bg: 'gray.100' }}
+                                                                    onMouseDown={(e) => {
+                                                                        e.preventDefault();
+                                                                        selectOrCreateWorkType(formData.workForAppley);
+                                                                    }}
+                                                                >
+                                                                    <Icon as={FaPlus} boxSize={3} color="gray.700" />
+                                                                    <Text fontSize="xs" fontWeight="700" color="gray.800" isTruncated>
+                                                                        Add &quot;{formData.workForAppley.trim()}&quot;
+                                                                    </Text>
+                                                                </Flex>
+                                                            )}
+                                                            {filteredWorkTypeOptions.length === 0 && !formData.workForAppley?.trim() && (
+                                                                <Text px={3} py={2.5} fontSize="xs" color="gray.500">
+                                                                    No work types yet — type to add one
+                                                                </Text>
+                                                            )}
+                                                        </Box>
+                                                    )}
                                                 </FormControl>
                                                 <FormControl>
                                                     <FormLabel fontWeight="bold" fontSize="sm">Status</FormLabel>
@@ -11034,6 +11455,7 @@ const SiteMasterForm = () => {
                                                         <Thead bg="gray.50">
                                                             <Tr>
                                                                 <Th fontSize="10px" fontWeight="black" color="gray.600">SITE NAME</Th>
+                                                                <Th fontSize="10px" fontWeight="black" color="gray.600">TYPE OF WORK</Th>
                                                                 <Th fontSize="10px" fontWeight="black" color="gray.600">CLIENT</Th>
                                                                 <Th fontSize="10px" fontWeight="black" color="gray.600">LEDGERS (AMT)</Th>
                                                                 <Th fontSize="10px" fontWeight="black" color="gray.600">STATUS</Th>
@@ -11045,6 +11467,7 @@ const SiteMasterForm = () => {
                                                             {filteredSites.map((s, idx) => (
                                                                 <Tr key={s._id} bg={idx % 2 === 0 ? "white" : "gray.50"} _hover={{ bg: "teal.50" }} transition="background 0.2s">
                                                                     <Td fontWeight="bold" color="teal.700" fontSize="xs">{s.siteName}</Td>
+                                                                    <Td fontSize="xs" color="gray.700">{s.workForAppley || '—'}</Td>
                                                                     <Td fontSize="xs" color="gray.700">{s.client?.clientName || '—'}</Td>
                                                                     <Td>
                                                                         <VStack align="start" spacing={1}>
@@ -11198,6 +11621,12 @@ const SiteMasterForm = () => {
                                         <Text fontSize="9px" color="teal.600" fontWeight="bold">ADDRESS</Text>
                                         <Text fontSize="xs" color="gray.800">{viewSite.siteAddress || 'N/A'}</Text>
                                     </Box>
+                                    {viewSite.workForAppley && (
+                                        <Box>
+                                            <Text fontSize="9px" color="teal.600" fontWeight="bold">TYPE OF WORK</Text>
+                                            <Text fontSize="xs" fontWeight="600" color="gray.800">{viewSite.workForAppley}</Text>
+                                        </Box>
+                                    )}
                                     <Box>
                                         <Text fontSize="9px" color="teal.600" fontWeight="bold">GPS / LOCATION</Text>
                                         {viewSite.siteLocation ? (
@@ -11336,16 +11765,6 @@ const SiteMasterForm = () => {
                             placeholder="e.g. EW, PW"
                             value={currentLedgerForm.shortName}
                             onChange={(e) => setCurrentLedgerForm(prev => ({ ...prev, shortName: e.target.value }))}
-                            borderRadius="lg"
-                        />
-                    </FormControl>
-                    <FormControl>
-                        <FormLabel fontSize="xs" fontWeight="bold">Budget / Amount (₹)</FormLabel>
-                        <Input
-                            type="number"
-                            placeholder="0.00"
-                            value={currentLedgerForm.amount}
-                            onChange={(e) => setCurrentLedgerForm(prev => ({ ...prev, amount: e.target.value }))}
                             borderRadius="lg"
                         />
                     </FormControl>
