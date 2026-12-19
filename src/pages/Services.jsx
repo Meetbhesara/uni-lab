@@ -10078,13 +10078,15 @@ const SiteMasterForm = () => {
         siteLocation: '',
         status: 'Active'
     });
-    const [showWorkTypeDropdown, setShowWorkTypeDropdown] = useState(false);
+    const EMPTY_LEDGER_ROW = { workType: '', ledger: '', shortName: '', amount: '', hsnSac: '' };
+    const [activeWorkTypeKey, setActiveWorkTypeKey] = useState(null);
     const [customCreatedWorkTypes, setCustomCreatedWorkTypes] = useState([]);
-    const workTypeBoxRef = useRef(null);
-    const [ledgerItems, setLedgerItems] = useState([]);
+    const ledgerSectionRef = useRef(null);
+    const [ledgerItems, setLedgerItems] = useState([{ ...EMPTY_LEDGER_ROW }]);
     const [ledgerDetailsMap, setLedgerDetailsMap] = useState({});
     const [currentLedgerForm, setCurrentLedgerForm] = useState({
         editingIndex: null,
+        workType: '',
         ledger: '',
         shortName: '',
         amount: '',
@@ -10098,17 +10100,25 @@ const SiteMasterForm = () => {
     const [clientSearchText, setClientSearchText] = useState('');
     const [showClientDropdown, setShowClientDropdown] = useState(false);
     const clientDropdownRef = useRef(null);
+    const [quickSiteId, setQuickSiteId] = useState('');
+    const [quickSiteSearchText, setQuickSiteSearchText] = useState('');
+    const [showQuickSiteDropdown, setShowQuickSiteDropdown] = useState(false);
+    const quickSiteDropdownRef = useRef(null);
     const siteDocsInputRef = useRef(null);
     const [locationLoading, setLocationLoading] = useState(false);
     const [nextSiteId, setNextSiteId] = useState('');
+    const [quotationNo, setQuotationNo] = useState('');
 
     useEffect(() => {
         const handleOutsideClientClick = (event) => {
             if (clientDropdownRef.current && !clientDropdownRef.current.contains(event.target)) {
                 setShowClientDropdown(false);
             }
-            if (workTypeBoxRef.current && !workTypeBoxRef.current.contains(event.target)) {
-                setShowWorkTypeDropdown(false);
+            if (quickSiteDropdownRef.current && !quickSiteDropdownRef.current.contains(event.target)) {
+                setShowQuickSiteDropdown(false);
+            }
+            if (ledgerSectionRef.current && !ledgerSectionRef.current.contains(event.target)) {
+                setActiveWorkTypeKey(null);
             }
         };
         document.addEventListener('mousedown', handleOutsideClientClick);
@@ -10127,38 +10137,57 @@ const SiteMasterForm = () => {
                 list.push(cleaned);
             }
         };
-        allSites.forEach(s => addType(s.workForAppley));
+        allSites.forEach(s => {
+            addType(s.workForAppley);
+            if (Array.isArray(s.ledgerItems)) {
+                s.ledgerItems.forEach(li => addType(li?.workType));
+            }
+        });
         customCreatedWorkTypes.forEach(addType);
         return list.sort((a, b) => a.localeCompare(b));
     }, [allSites, customCreatedWorkTypes]);
 
-    const workTypeSearchTerm = String(formData.workForAppley || '').trim().toLowerCase();
-    const filteredWorkTypeOptions = availableWorkTypes.filter(w =>
-        !workTypeSearchTerm || w.toLowerCase().includes(workTypeSearchTerm)
-    );
-    const hasExactWorkTypeMatch = workTypeSearchTerm
-        ? availableWorkTypes.some(w => w.toLowerCase() === workTypeSearchTerm)
-        : true;
-
-    const selectOrCreateWorkType = (typeValue) => {
+    const selectOrCreateWorkType = (targetKey, typeValue) => {
         const trimmed = String(typeValue || '').trim();
-        setFormData(prev => ({ ...prev, workForAppley: trimmed }));
+        if (typeof targetKey === 'number') {
+            setLedgerItems(prev => {
+                const copy = [...prev];
+                if (copy[targetKey]) copy[targetKey] = { ...copy[targetKey], workType: trimmed };
+                return copy;
+            });
+        }
         if (trimmed && !availableWorkTypes.some(w => w.toLowerCase() === trimmed.toLowerCase())) {
             setCustomCreatedWorkTypes(prev => [...prev, trimmed]);
         }
-        setShowWorkTypeDropdown(false);
+        setActiveWorkTypeKey(null);
     };
 
     const selectedClientObj = useMemo(() => {
         return clients.find(c => String(c._id) === String(formData.client)) || null;
     }, [clients, formData.client]);
 
+    const selectedQuickSiteObj = useMemo(() => {
+        return allSites.find(s => String(s._id) === String(quickSiteId)) || null;
+    }, [allSites, quickSiteId]);
+
     const filteredClientOptions = useMemo(() => {
+        const excludedClientId = String(selectedQuickSiteObj?.client?._id || selectedQuickSiteObj?.client || '').trim();
+        const excludedClientCode = String(
+            selectedQuickSiteObj?.client?.clientId ||
+            (selectedQuickSiteObj?.siteId ? String(selectedQuickSiteObj.siteId).split('-')[0] : '')
+        ).trim().toLowerCase();
+
+        const eligibleClients = clients.filter(c => {
+            if (excludedClientId && String(c._id) === excludedClientId) return false;
+            if (excludedClientCode && String(c.clientId || '').trim().toLowerCase() === excludedClientCode) return false;
+            return true;
+        });
+
         const q = clientSearchText.trim().toLowerCase();
         const selectedLabel = selectedClientObj ? `${selectedClientObj.clientId} - ${selectedClientObj.clientName}`.toLowerCase() : '';
         const matches = !q || (selectedLabel && q === selectedLabel)
-            ? [...clients]
-            : clients.filter(c => {
+            ? eligibleClients
+            : eligibleClients.filter(c => {
                 const phoneStr = String(
                     (Array.isArray(c.contactNumbers) && c.contactNumbers.join(' ')) ||
                     c.contactPerson?.phone ||
@@ -10177,7 +10206,83 @@ const SiteMasterForm = () => {
             if (idCmp !== 0) return idCmp;
             return String(a.clientName || '').localeCompare(String(b.clientName || ''), undefined, { sensitivity: 'base' });
         });
-    }, [clients, clientSearchText, selectedClientObj]);
+    }, [clients, clientSearchText, selectedClientObj, selectedQuickSiteObj]);
+
+    const filteredQuickSiteOptions = useMemo(() => {
+        const currentClientId = String(formData.client || '').trim();
+        const sitesWithValidClient = allSites.filter(s => {
+            const cid = String(s.client?._id || s.client || '').trim();
+            if (!cid) return false;
+            if (currentClientId && cid === currentClientId) return false;
+            if (clients.length > 0) {
+                return clients.some(c => String(c._id) === cid);
+            }
+            return Boolean(s.client?.clientName);
+        });
+        const q = quickSiteSearchText.trim().toLowerCase();
+        const selectedLabel = selectedQuickSiteObj
+            ? `${selectedQuickSiteObj.siteId ? selectedQuickSiteObj.siteId + ' - ' : ''}${selectedQuickSiteObj.siteName || ''}`.toLowerCase()
+            : '';
+        const matches = !q || (selectedLabel && q === selectedLabel)
+            ? sitesWithValidClient
+            : sitesWithValidClient.filter(s =>
+                (s.siteId || '').toLowerCase().includes(q) ||
+                (s.siteName || '').toLowerCase().includes(q)
+            );
+        return matches.sort((a, b) => {
+            const idCmp = String(a.siteId || '').localeCompare(String(b.siteId || ''), undefined, { numeric: true, sensitivity: 'base' });
+            if (idCmp !== 0) return idCmp;
+            return String(a.siteName || '').localeCompare(String(b.siteName || ''), undefined, { sensitivity: 'base' });
+        });
+    }, [allSites, clients, formData.client, quickSiteSearchText, selectedQuickSiteObj]);
+
+    const handleSelectQuickSite = (siteObj) => {
+        if (!siteObj) {
+            setQuickSiteId('');
+            setQuickSiteSearchText('');
+            setShowQuickSiteDropdown(false);
+            setActiveWorkTypeKey(null);
+            if (!editId) {
+                setFormData(prev => ({
+                    ...prev,
+                    siteName: '',
+                    siteLocation: '',
+                    siteAddress: '',
+                    workForAppley: ''
+                }));
+            }
+            return;
+        }
+        const ownerClientId = String(siteObj.client?._id || siteObj.client || '').trim();
+        const ownerClientCode = String(
+            siteObj.client?.clientId ||
+            (siteObj.siteId ? String(siteObj.siteId).split('-')[0] : '')
+        ).trim().toLowerCase();
+
+        setQuickSiteId(siteObj._id);
+        setQuickSiteSearchText(`${siteObj.siteId ? siteObj.siteId + ' - ' : ''}${siteObj.siteName || ''}`);
+        setShowQuickSiteDropdown(false);
+        setActiveWorkTypeKey(null);
+
+        const currentSelectedClient = clients.find(c => String(c._id) === String(formData.client));
+        const isSameOwningClient =
+            (ownerClientId && String(formData.client || '') === ownerClientId) ||
+            (ownerClientCode && currentSelectedClient && String(currentSelectedClient.clientId || '').trim().toLowerCase() === ownerClientCode);
+
+        if (isSameOwningClient) {
+            setClientSearchText('');
+            setNextSiteId('');
+        }
+
+        setFormData(prev => ({
+            ...prev,
+            client: isSameOwningClient ? '' : prev.client,
+            siteName: (siteObj.siteName || '').toUpperCase(),
+            siteLocation: siteObj.siteLocation || '',
+            siteAddress: siteObj.siteAddress || '',
+            workForAppley: siteObj.workForAppley || ''
+        }));
+    };
 
     const fetchSites = async (q = '') => {
         try {
@@ -10259,8 +10364,143 @@ const SiteMasterForm = () => {
         }
 
         setLedgerPopup({ isOpen: false });
-        setCurrentLedgerForm({ editingIndex: null, ledger: '', shortName: '', amount: '', hsnSac: '' });
+        setCurrentLedgerForm({ editingIndex: null, workType: '', ledger: '', shortName: '', amount: '', hsnSac: '' });
         toast({ title: 'Ledger item added', status: 'success', duration: 2000 });
+    };
+
+    const renderWorkTypeCombobox = (targetKey, currentVal, onInputChange, inputHeight = '36px') => {
+        const isOpen = activeWorkTypeKey === targetKey;
+        const q = String(currentVal || '').trim().toLowerCase();
+        const matches = availableWorkTypes.filter(w => !q || w.toLowerCase().includes(q));
+        const exact = q ? availableWorkTypes.some(w => w.toLowerCase() === q) : true;
+        return (
+            <Box position="relative" w="full" minW={0}>
+                <HStack
+                    h={inputHeight}
+                    bg="white"
+                    px={2}
+                    borderRadius="md"
+                    border="1px solid"
+                    borderColor={isOpen ? 'gray.600' : 'gray.300'}
+                >
+                    <Input
+                        variant="unstyled"
+                        fontSize="xs"
+                        placeholder="Type of work..."
+                        value={currentVal || ''}
+                        onFocus={() => setActiveWorkTypeKey(targetKey)}
+                        onChange={(e) => {
+                            onInputChange(e.target.value);
+                            setActiveWorkTypeKey(targetKey);
+                        }}
+                        onKeyDown={(e) => {
+                            if (e.key === 'Enter' && String(currentVal || '').trim()) {
+                                e.preventDefault();
+                                selectOrCreateWorkType(targetKey, currentVal);
+                            } else if (e.key === 'Escape') {
+                                setActiveWorkTypeKey(null);
+                            }
+                        }}
+                        autoComplete="off"
+                    />
+                    {currentVal && (
+                        <IconButton
+                            aria-label="Clear work type"
+                            icon={<FaTimes size="9px" />}
+                            size="xs"
+                            minW="18px"
+                            h="18px"
+                            variant="ghost"
+                            color="gray.400"
+                            onClick={() => {
+                                onInputChange('');
+                                setActiveWorkTypeKey(targetKey);
+                            }}
+                        />
+                    )}
+                    <IconButton
+                        aria-label="Toggle work types"
+                        icon={<Icon as={FaChevronDown} boxSize={2.5} />}
+                        size="xs"
+                        minW="18px"
+                        h="18px"
+                        variant="ghost"
+                        color="gray.500"
+                        onClick={() => setActiveWorkTypeKey(isOpen ? null : targetKey)}
+                    />
+                </HStack>
+
+                {isOpen && (
+                    <Box
+                        position="absolute"
+                        top="100%"
+                        left={0}
+                        right={0}
+                        mt={1}
+                        bg="white"
+                        borderRadius="md"
+                        boxShadow="lg"
+                        border="1px solid"
+                        borderColor="gray.300"
+                        zIndex={55}
+                        maxH="190px"
+                        overflowY="auto"
+                    >
+                        {matches.map((wt) => {
+                            const isSelected = q === wt.toLowerCase();
+                            return (
+                                <Flex
+                                    key={wt}
+                                    px={2.5}
+                                    py={1.5}
+                                    align="center"
+                                    justify="space-between"
+                                    cursor="pointer"
+                                    bg={isSelected ? 'gray.100' : 'white'}
+                                    _hover={{ bg: 'gray.50' }}
+                                    onMouseDown={(e) => {
+                                        e.preventDefault();
+                                        selectOrCreateWorkType(targetKey, wt);
+                                    }}
+                                >
+                                    <Text fontSize="xs" fontWeight={isSelected ? '700' : '500'} color="gray.800" isTruncated>
+                                        {wt}
+                                    </Text>
+                                    {isSelected && <Icon as={FaCheck} boxSize={2.5} color="gray.700" />}
+                                </Flex>
+                            );
+                        })}
+                        {!exact && String(currentVal || '').trim() && (
+                            <Flex
+                                px={2.5}
+                                py={1.5}
+                                align="center"
+                                gap={1.5}
+                                cursor="pointer"
+                                bg="gray.50"
+                                borderTop={matches.length > 0 ? '1px solid' : 'none'}
+                                borderColor="gray.200"
+                                _hover={{ bg: 'gray.100' }}
+                                onMouseDown={(e) => {
+                                    e.preventDefault();
+                                    selectOrCreateWorkType(targetKey, currentVal);
+                                }}
+                            >
+                                <Icon as={FaPlus} boxSize={2.5} color="gray.700" />
+                                <Text fontSize="xs" fontWeight="700" color="gray.800" isTruncated>
+                                    Add &quot;{String(currentVal).trim()}&quot;
+                                </Text>
+                            </Flex>
+                        )}
+                        {matches.length === 0 && !String(currentVal || '').trim() && (
+                            <Text px={2.5} py={2} fontSize="11px" color="gray.500">
+                                No work types yet — type to add one
+                            </Text>
+                        )}
+                    </Box>
+                )}
+            </Box>
+        );
     };
 
     const handleChange = async (e) => {
@@ -10397,13 +10637,21 @@ const SiteMasterForm = () => {
                 }
             });
             if (nextSiteId) uploadData.append('siteId', nextSiteId);
-            const cleanedLedgers = ledgerItems.filter(li => li.ledger && li.ledger.trim() !== '' && li.amount !== '' && li.amount !== null);
-            uploadData.append('ledgerItems', JSON.stringify(cleanedLedgers.map(item => ({
-                ledger: item.ledger.trim(),
-                shortName: item.shortName ? item.shortName.trim() : '',
-                amount: Number(item.amount) || 0,
-                hsnSac: item.hsnSac ? item.hsnSac.trim() : ''
-            }))));
+            const cleanedLedgers = ledgerItems
+                .filter(li => li.ledger && li.ledger.trim() !== '')
+                .map(item => ({
+                    workType: item.workType ? item.workType.trim() : '',
+                    ledger: item.ledger.trim(),
+                    shortName: item.shortName ? item.shortName.trim() : '',
+                    amount: item.amount === '' || item.amount === null ? 0 : (Number(item.amount) || 0),
+                    hsnSac: item.hsnSac ? item.hsnSac.trim() : ''
+                }));
+            const rowWorkTypes = Array.from(new Set(cleanedLedgers.map(li => li.workType).filter(Boolean)));
+            const resolvedWorkForAppley = rowWorkTypes.length > 0
+                ? rowWorkTypes.join(', ')
+                : String(formData.workForAppley || '').trim();
+            uploadData.set('workForAppley', resolvedWorkForAppley);
+            uploadData.append('ledgerItems', JSON.stringify(cleanedLedgers));
             const cleanedContacts = contactPersons
                 .filter(cp => (cp.name || '').trim() || (cp.designation || '').trim() || (cp.phone || '').trim())
                 .map(cp => ({
@@ -10428,21 +10676,30 @@ const SiteMasterForm = () => {
 
             if (response.data.success) {
                 toast({ title: editId ? "Updated" : "Success", description: editId ? "Site record updated" : "Site record stored successfully", status: "success", duration: 3000 });
-                const savedWorkType = String(formData.workForAppley || '').trim();
-                if (savedWorkType && !availableWorkTypes.some(w => w.toLowerCase() === savedWorkType.toLowerCase())) {
-                    setCustomCreatedWorkTypes(prev => [...prev, savedWorkType]);
-                }
+                const newWorkTypesToKeep = Array.from(new Set([
+                    formData.workForAppley,
+                    ...ledgerItems.map(li => li.workType)
+                ].map(w => String(w || '').trim()).filter(Boolean)));
+                newWorkTypesToKeep.forEach(wt => {
+                    if (!availableWorkTypes.some(w => w.toLowerCase() === wt.toLowerCase())) {
+                        setCustomCreatedWorkTypes(prev => [...prev, wt]);
+                    }
+                });
                 setFormData({ client: '', siteName: '', workForAppley: '', siteAddress: '', siteLocation: '', status: 'Active' });
-                setShowWorkTypeDropdown(false);
+                setActiveWorkTypeKey(null);
+                setQuickSiteId('');
+                setQuickSiteSearchText('');
+                setShowQuickSiteDropdown(false);
                 setClientSearchText('');
                 setShowClientDropdown(false);
-                setLedgerItems([]);
+                setLedgerItems([{ ...EMPTY_LEDGER_ROW }]);
                 setContactPersons([{ name: '', designation: '', phone: '' }]);
                 setDocs([]);
                 setExistingDocs([]);
                 setRemovedDocs([]);
                 setEditId('');
                 setNextSiteId('');
+                setQuotationNo('');
                 fetchInitial();
             }
         } catch (error) {
@@ -10467,16 +10724,21 @@ const SiteMasterForm = () => {
             siteLocation: s.siteLocation || '',
             status: normalizeSiteStatus(s.status)
         });
-        setShowWorkTypeDropdown(false);
+        setActiveWorkTypeKey(null);
+        setQuickSiteId('');
+        setQuickSiteSearchText('');
+        setShowQuickSiteDropdown(false);
         setClientSearchText(clientLabel);
         setShowClientDropdown(false);
         setNextSiteId('');
+        setQuotationNo('');
         const items = s.ledgerItems?.length > 0 ? s.ledgerItems.map(li => ({
+            workType: li.workType || s.workForAppley || '',
             ledger: li.ledger || '',
             shortName: li.shortName || '',
-            amount: li.amount || 0,
+            amount: li.amount !== undefined && li.amount !== null ? li.amount : '',
             hsnSac: li.hsnSac || ''
-        })) : [];
+        })) : [{ workType: s.workForAppley || '', ledger: '', shortName: '', amount: '', hsnSac: '' }];
         setLedgerItems(items);
         items.forEach(item => {
             if (item.ledger) {
@@ -10490,7 +10752,7 @@ const SiteMasterForm = () => {
                 }));
             }
         });
-        setCurrentLedgerForm({ editingIndex: null, ledger: '', shortName: '', amount: '', hsnSac: '' });
+        setCurrentLedgerForm({ editingIndex: null, workType: '', ledger: '', shortName: '', amount: '', hsnSac: '' });
         setContactPersons(
             s.contactPersons?.length > 0
                 ? s.contactPersons.map(cp => ({ name: cp.name || '', designation: cp.designation || '', phone: cp.phone || '' }))
@@ -10592,11 +10854,15 @@ const SiteMasterForm = () => {
                                     onClick={() => {
                                         setEditId('');
                                         setFormData({ client: '', siteName: '', workForAppley: '', siteAddress: '', siteLocation: '', status: 'Active' });
-                                        setShowWorkTypeDropdown(false);
+                                        setActiveWorkTypeKey(null);
+                                        setQuickSiteId('');
+                                        setQuickSiteSearchText('');
+                                        setShowQuickSiteDropdown(false);
                                         setClientSearchText('');
                                         setShowClientDropdown(false);
                                         setNextSiteId('');
-                                        setLedgerItems([]);
+                                        setQuotationNo('');
+                                        setLedgerItems([{ ...EMPTY_LEDGER_ROW }]);
                                         setContactPersons([{ name: '', designation: '', phone: '' }]);
                                         setDocs([]);
                                         setExistingDocs([]);
@@ -10641,7 +10907,194 @@ const SiteMasterForm = () => {
                             <TabPanels>
                                 <TabPanel p={0}>
                                     <form onSubmit={handleSubmit} onKeyDown={(e) => { if (e.key === 'Enter') e.preventDefault(); }}>
-                                        <VStack spacing={6} align="stretch">
+                                        <VStack spacing={5} align="stretch">
+                                            {/* Top Existing Site Selection + Quotation No (Compact right-aligned boxes above Site section) */}
+                                            <Flex justify="flex-end" align="stretch" gap={3} direction={{ base: 'column', md: 'row' }} mb={-1}>
+                                                <Box w={{ base: 'full', md: '340px' }} maxW="full" bg="gray.50" px={3} py={2} borderRadius="md" border="1px solid" borderColor="gray.200">
+                                                    <FormControl minW={0} w="full">
+                                                        <Flex justify="space-between" align="center" mb={1} gap={2}>
+                                                            <FormLabel fontWeight="semibold" fontSize="11px" color="gray.600" textTransform="uppercase" letterSpacing="wide" mb={0}>
+                                                                Select Site
+                                                            </FormLabel>
+                                                            {selectedQuickSiteObj && (
+                                                                <Text fontSize="10px" fontWeight="semibold" color="gray.600" isTruncated>
+                                                                    {selectedQuickSiteObj.siteLocation ? 'Site Name + GPS filled' : 'Site Name filled'}
+                                                                </Text>
+                                                            )}
+                                                        </Flex>
+                                                        <Box ref={quickSiteDropdownRef} position="relative" w="full" minW={0} maxW="100%">
+                                                            <Flex
+                                                                align="center"
+                                                                w="full"
+                                                                minW={0}
+                                                                bg="white"
+                                                                border="1px solid"
+                                                                borderColor={showQuickSiteDropdown ? 'gray.600' : 'gray.300'}
+                                                                borderRadius="md"
+                                                                px={2.5}
+                                                                h="34px"
+                                                                boxShadow={showQuickSiteDropdown ? '0 0 0 1px #4A5568' : 'none'}
+                                                                transition="border-color 0.15s"
+                                                            >
+                                                                <Icon as={FaSearch} color="gray.400" mr={2} fontSize="xs" flexShrink={0} />
+                                                                <Input
+                                                                    variant="unstyled"
+                                                                    size="sm"
+                                                                    fontSize="xs"
+                                                                    flex={1}
+                                                                    minW={0}
+                                                                    placeholder="Select site by ID or name..."
+                                                                    value={
+                                                                        showQuickSiteDropdown
+                                                                            ? quickSiteSearchText
+                                                                            : (selectedQuickSiteObj
+                                                                                ? `${selectedQuickSiteObj.siteId ? selectedQuickSiteObj.siteId + ' - ' : ''}${selectedQuickSiteObj.siteName || ''}`
+                                                                                : quickSiteSearchText)
+                                                                    }
+                                                                    onFocus={(e) => {
+                                                                        setShowQuickSiteDropdown(true);
+                                                                        if (selectedQuickSiteObj) {
+                                                                            setQuickSiteSearchText(`${selectedQuickSiteObj.siteId ? selectedQuickSiteObj.siteId + ' - ' : ''}${selectedQuickSiteObj.siteName || ''}`);
+                                                                            setTimeout(() => e.target.select(), 0);
+                                                                        }
+                                                                    }}
+                                                                    onChange={(e) => {
+                                                                        setQuickSiteSearchText(e.target.value);
+                                                                        setShowQuickSiteDropdown(true);
+                                                                        if (!e.target.value.trim()) {
+                                                                            setQuickSiteId('');
+                                                                        }
+                                                                    }}
+                                                                    fontWeight={selectedQuickSiteObj ? 'semibold' : 'normal'}
+                                                                    color="gray.800"
+                                                                />
+                                                                {(quickSiteId || quickSiteSearchText) && (
+                                                                    <IconButton
+                                                                        aria-label="Clear selected site"
+                                                                        icon={<FaTimes />}
+                                                                        size="xs"
+                                                                        variant="ghost"
+                                                                        color="gray.400"
+                                                                        _hover={{ color: 'gray.700', bg: 'gray.100' }}
+                                                                        onClick={() => handleSelectQuickSite(null)}
+                                                                        mr={0.5}
+                                                                    />
+                                                                )}
+                                                                <IconButton
+                                                                    aria-label="Toggle site list"
+                                                                    icon={<FaChevronDown />}
+                                                                    size="xs"
+                                                                    variant="ghost"
+                                                                    color="gray.500"
+                                                                    _hover={{ bg: 'gray.100' }}
+                                                                    onClick={() => setShowQuickSiteDropdown(prev => !prev)}
+                                                                />
+                                                            </Flex>
+
+                                                        {showQuickSiteDropdown && (
+                                                            <Box
+                                                                position="absolute"
+                                                                top="calc(100% + 4px)"
+                                                                left={0}
+                                                                right={0}
+                                                                w="full"
+                                                                maxW="100%"
+                                                                zIndex={65}
+                                                                bg="white"
+                                                                borderRadius="md"
+                                                                boxShadow="lg"
+                                                                border="1px solid"
+                                                                borderColor="gray.300"
+                                                                overflow="hidden"
+                                                            >
+                                                                <Flex justify="space-between" align="center" px={3} py={1.5} bg="gray.50" borderBottom="1px solid" borderColor="gray.200">
+                                                                    <Text fontSize="11px" fontWeight="semibold" color="gray.600">
+                                                                        {filteredQuickSiteOptions.length} site{filteredQuickSiteOptions.length === 1 ? '' : 's'} available
+                                                                    </Text>
+                                                                    <Text fontSize="11px" color="gray.500">
+                                                                        Site ID • Site Name
+                                                                    </Text>
+                                                                </Flex>
+                                                                <VStack align="stretch" spacing={0} maxH="250px" overflowY="auto" overflowX="hidden">
+                                                                    {filteredQuickSiteOptions.length > 0 ? filteredQuickSiteOptions.map(s => {
+                                                                        const isSel = String(s._id) === String(quickSiteId);
+                                                                        return (
+                                                                            <Flex
+                                                                                key={s._id}
+                                                                                px={3}
+                                                                                py={2}
+                                                                                align="center"
+                                                                                justify="space-between"
+                                                                                gap={3}
+                                                                                cursor="pointer"
+                                                                                bg={isSel ? 'gray.100' : 'white'}
+                                                                                _hover={{ bg: 'gray.50' }}
+                                                                                borderBottom="1px solid"
+                                                                                borderColor="gray.100"
+                                                                                onMouseDown={(e) => {
+                                                                                    e.preventDefault();
+                                                                                    handleSelectQuickSite(s);
+                                                                                }}
+                                                                            >
+                                                                                <HStack spacing={2.5} minW={0} flex={1}>
+                                                                                    <Text
+                                                                                        fontSize="xs"
+                                                                                        fontWeight="semibold"
+                                                                                        fontFamily="mono"
+                                                                                        color="gray.700"
+                                                                                        bg="gray.100"
+                                                                                        border="1px solid"
+                                                                                        borderColor="gray.200"
+                                                                                        px={2}
+                                                                                        py={0.5}
+                                                                                        borderRadius="sm"
+                                                                                        flexShrink={0}
+                                                                                    >
+                                                                                        {s.siteId || '—'}
+                                                                                    </Text>
+                                                                                    <Text fontSize="sm" fontWeight={isSel ? 'semibold' : 'medium'} color="gray.800" wordBreak="break-word">
+                                                                                        {s.siteName}
+                                                                                    </Text>
+                                                                                </HStack>
+                                                                                {isSel && <Icon as={FaCheck} color="gray.700" fontSize="xs" flexShrink={0} />}
+                                                                            </Flex>
+                                                                        );
+                                                                    }) : (
+                                                                        <Box px={4} py={4} textAlign="center">
+                                                                            <Text fontSize="xs" color="gray.500">
+                                                                                No sites matching "{quickSiteSearchText}"
+                                                                            </Text>
+                                                                        </Box>
+                                                                    )}
+                                                                </VStack>
+                                                            </Box>
+                                                        )}
+                                                        </Box>
+                                                    </FormControl>
+                                                </Box>
+                                                <Box w={{ base: 'full', md: '240px' }} maxW="full" bg="gray.50" px={3} py={2} borderRadius="md" border="1px solid" borderColor="gray.200">
+                                                    <FormControl minW={0} w="full">
+                                                        <FormLabel fontWeight="semibold" fontSize="11px" color="gray.600" textTransform="uppercase" letterSpacing="wide" mb={1}>
+                                                            Quotation No
+                                                        </FormLabel>
+                                                        <Input
+                                                            bg="white"
+                                                            border="1px solid"
+                                                            borderColor="gray.300"
+                                                            borderRadius="md"
+                                                            px={2.5}
+                                                            h="34px"
+                                                            fontSize="xs"
+                                                            color="gray.800"
+                                                            placeholder="Enter Quotation No..."
+                                                            value={quotationNo}
+                                                            onChange={(e) => setQuotationNo(e.target.value)}
+                                                            _focus={{ borderColor: 'gray.600', boxShadow: '0 0 0 1px #4A5568' }}
+                                                        />
+                                                    </FormControl>
+                                                </Box>
+                                            </Flex>
+
                                             <SimpleGrid columns={{ base: 1, md: 2 }} spacing={6}>
                                                 <FormControl isRequired minW={0} w="full">
                                                     <Flex justify="space-between" align="center" mb={1.5}>
@@ -10835,135 +11288,10 @@ const SiteMasterForm = () => {
                                                 </FormControl>
                                             </SimpleGrid>
 
-                                            <SimpleGrid columns={{ base: 1, md: 3 }} spacing={6}>
+                                            <SimpleGrid columns={{ base: 1, md: 2 }} spacing={6}>
                                                 <FormControl>
                                                     <FormLabel fontWeight="bold" fontSize="sm">Site Address</FormLabel>
                                                     <Input name="siteAddress" placeholder="Physical location/address" value={formData.siteAddress} onChange={handleChange} borderRadius="xl" size="md" />
-                                                </FormControl>
-                                                <FormControl ref={workTypeBoxRef} position="relative">
-                                                    <FormLabel fontWeight="semibold" fontSize="sm" color="gray.700">Type of Work</FormLabel>
-                                                    <HStack
-                                                        h="40px"
-                                                        bg="white"
-                                                        px={3}
-                                                        borderRadius="md"
-                                                        border="1px solid"
-                                                        borderColor={showWorkTypeDropdown ? 'gray.600' : 'gray.300'}
-                                                    >
-                                                        <Icon as={FaWrench} color="gray.400" boxSize={3.5} flexShrink={0} />
-                                                        <Input
-                                                            name="workForAppley"
-                                                            variant="unstyled"
-                                                            fontSize="sm"
-                                                            placeholder="Select or add type of work..."
-                                                            value={formData.workForAppley || ''}
-                                                            onFocus={() => setShowWorkTypeDropdown(true)}
-                                                            onChange={(e) => {
-                                                                handleChange(e);
-                                                                setShowWorkTypeDropdown(true);
-                                                            }}
-                                                            onKeyDown={(e) => {
-                                                                if (e.key === 'Enter' && formData.workForAppley?.trim()) {
-                                                                    e.preventDefault();
-                                                                    selectOrCreateWorkType(formData.workForAppley);
-                                                                } else if (e.key === 'Escape') {
-                                                                    setShowWorkTypeDropdown(false);
-                                                                }
-                                                            }}
-                                                            autoComplete="off"
-                                                        />
-                                                        {formData.workForAppley && (
-                                                            <IconButton
-                                                                aria-label="Clear type of work"
-                                                                icon={<FaTimes size="10px" />}
-                                                                size="xs"
-                                                                variant="ghost"
-                                                                color="gray.500"
-                                                                onClick={() => {
-                                                                    setFormData(prev => ({ ...prev, workForAppley: '' }));
-                                                                    setShowWorkTypeDropdown(true);
-                                                                }}
-                                                            />
-                                                        )}
-                                                        <IconButton
-                                                            aria-label="Toggle type of work list"
-                                                            icon={<Icon as={FaChevronDown} boxSize={3} />}
-                                                            size="xs"
-                                                            variant="ghost"
-                                                            color="gray.600"
-                                                            onClick={() => setShowWorkTypeDropdown(prev => !prev)}
-                                                        />
-                                                    </HStack>
-
-                                                    {showWorkTypeDropdown && (
-                                                        <Box
-                                                            position="absolute"
-                                                            top="100%"
-                                                            left={0}
-                                                            right={0}
-                                                            mt={1}
-                                                            bg="white"
-                                                            borderRadius="md"
-                                                            boxShadow="lg"
-                                                            border="1px solid"
-                                                            borderColor="gray.300"
-                                                            zIndex={45}
-                                                            maxH="220px"
-                                                            overflowY="auto"
-                                                        >
-                                                            {filteredWorkTypeOptions.map((wt) => {
-                                                                const isSelected = String(formData.workForAppley || '').trim().toLowerCase() === wt.toLowerCase();
-                                                                return (
-                                                                    <Flex
-                                                                        key={wt}
-                                                                        px={3}
-                                                                        py={2}
-                                                                        align="center"
-                                                                        justify="space-between"
-                                                                        cursor="pointer"
-                                                                        bg={isSelected ? 'gray.100' : 'white'}
-                                                                        _hover={{ bg: 'gray.50' }}
-                                                                        onMouseDown={(e) => {
-                                                                            e.preventDefault();
-                                                                            selectOrCreateWorkType(wt);
-                                                                        }}
-                                                                    >
-                                                                        <Text fontSize="xs" fontWeight={isSelected ? '700' : '500'} color="gray.800" isTruncated>
-                                                                            {wt}
-                                                                        </Text>
-                                                                        {isSelected && <Icon as={FaCheck} boxSize={3} color="gray.700" />}
-                                                                    </Flex>
-                                                                );
-                                                            })}
-                                                            {!hasExactWorkTypeMatch && formData.workForAppley?.trim() && (
-                                                                <Flex
-                                                                    px={3}
-                                                                    py={2}
-                                                                    align="center"
-                                                                    gap={2}
-                                                                    cursor="pointer"
-                                                                    bg="gray.50"
-                                                                    borderTop={filteredWorkTypeOptions.length > 0 ? '1px solid' : 'none'}
-                                                                    borderColor="gray.200"
-                                                                    _hover={{ bg: 'gray.100' }}
-                                                                    onMouseDown={(e) => {
-                                                                        e.preventDefault();
-                                                                        selectOrCreateWorkType(formData.workForAppley);
-                                                                    }}
-                                                                >
-                                                                    <Icon as={FaPlus} boxSize={3} color="gray.700" />
-                                                                    <Text fontSize="xs" fontWeight="700" color="gray.800" isTruncated>
-                                                                        Add &quot;{formData.workForAppley.trim()}&quot;
-                                                                    </Text>
-                                                                </Flex>
-                                                            )}
-                                                            {filteredWorkTypeOptions.length === 0 && !formData.workForAppley?.trim() && (
-                                                                <Text px={3} py={2.5} fontSize="xs" color="gray.500">
-                                                                    No work types yet — type to add one
-                                                                </Text>
-                                                            )}
-                                                        </Box>
-                                                    )}
                                                 </FormControl>
                                                 <FormControl>
                                                     <FormLabel fontWeight="bold" fontSize="sm">Status</FormLabel>
@@ -11011,111 +11339,210 @@ const SiteMasterForm = () => {
                                                 </HStack>
                                             </FormControl>
 
-                                            <Box bg="teal.50" p={4} borderRadius="2xl" border="1px solid" borderColor="teal.200">
+                                            <Box ref={ledgerSectionRef} bg="gray.50" p={4} borderRadius="lg" border="1px solid" borderColor="gray.200">
                                                 <Flex justify="space-between" align="center" mb={3} wrap="wrap" gap={2}>
-                                                    <Heading size="xs" color="teal.800" textTransform="uppercase">
-                                                        💼 Ledger Accounts & Budget Allocation
+                                                    <Heading size="xs" color="gray.700" textTransform="uppercase" letterSpacing="wide">
+                                                        Ledger Accounts &amp; Budget Allocation
                                                     </Heading>
-                                                    <Button
-                                                        size="xs"
-                                                        colorScheme="teal"
-                                                        leftIcon={<Icon as={FaPlus} />}
-                                                        onClick={() => {
-                                                            setCurrentLedgerForm({ editingIndex: null, ledger: '', shortName: '', amount: '', hsnSac: '' });
-                                                            setLedgerPopup({ isOpen: true });
-                                                        }}
-                                                    >
-                                                        + New Ledger
-                                                    </Button>
+                                                    <HStack spacing={2}>
+                                                        <Button
+                                                            type="button"
+                                                            size="xs"
+                                                            variant="outline"
+                                                            colorScheme="gray"
+                                                            bg="white"
+                                                            borderColor="gray.300"
+                                                            leftIcon={<Icon as={FaPlus} />}
+                                                            onClick={() => {
+                                                                setCurrentLedgerForm({
+                                                                    editingIndex: null,
+                                                                    workType: '',
+                                                                    ledger: '',
+                                                                    shortName: '',
+                                                                    amount: '',
+                                                                    hsnSac: ''
+                                                                });
+                                                                setLedgerPopup({ isOpen: true });
+                                                            }}
+                                                        >
+                                                            New Ledger
+                                                        </Button>
+                                                        <Button
+                                                            type="button"
+                                                            size="xs"
+                                                            bg="gray.800"
+                                                            color="white"
+                                                            _hover={{ bg: 'gray.700' }}
+                                                            leftIcon={<Icon as={FaPlus} />}
+                                                            onClick={() => setLedgerItems(prev => [...prev, { ...EMPTY_LEDGER_ROW }])}
+                                                        >
+                                                            Add
+                                                        </Button>
+                                                    </HStack>
                                                 </Flex>
 
-                                                <Box bg="white" p={3} borderRadius="xl" border="1px solid" borderColor="teal.200" mb={3}>
-                                                    <Select
-                                                        placeholder="— Select existing ledger to add —"
-                                                        size="sm"
-                                                        borderRadius="lg"
-                                                        bg="gray.50"
-                                                        value=""
-                                                        onChange={(e) => {
-                                                            const val = e.target.value;
-                                                            if (!val) return;
-                                                            if (val === '__CREATE_NEW__') {
-                                                                setCurrentLedgerForm({ editingIndex: null, ledger: '', shortName: '', amount: '', hsnSac: '' });
-                                                                setLedgerPopup({ isOpen: true });
-                                                                e.target.value = '';
-                                                                return;
-                                                            }
-                                                            const matched = ledgerDetailsMap[val] || null;
-                                                            const newItem = {
-                                                                ledger: val,
-                                                                shortName: matched?.shortName || '',
-                                                                amount: matched?.amount || 0,
-                                                                hsnSac: matched?.hsnSac || ''
-                                                            };
-                                                            setLedgerItems(prev => [...prev, newItem]);
-                                                            toast({ title: `Ledger "${val}" added`, status: 'success', duration: 2000 });
-                                                            e.target.value = '';
-                                                        }}
+                                                <Box bg="white" borderRadius="md" border="1px solid" borderColor="gray.200">
+                                                    <SimpleGrid
+                                                        columns={{ base: 1, md: 12 }}
+                                                        spacing={2.5}
+                                                        px={3}
+                                                        py={2}
+                                                        bg="gray.100"
+                                                        borderBottom="1px solid"
+                                                        borderColor="gray.200"
+                                                        display={{ base: 'none', md: 'grid' }}
                                                     >
-                                                        <option value="__CREATE_NEW__">➕ Create New Ledger</option>
-                                                        <option disabled>──────────────────</option>
-                                                        {Array.from(new Set([
-                                                            ...ledgers,
-                                                            ...ledgerItems.map(item => item.ledger).filter(Boolean)
-                                                        ])).map((l, i) => <option key={i} value={l}>{l}</option>)}
-                                                    </Select>
-                                                </Box>
-
-                                                {ledgerItems.length > 0 && (
-                                                    <VStack spacing={1} align="stretch">
+                                                        <Text gridColumn="span 3" fontSize="10px" fontWeight="700" color="gray.600" textTransform="uppercase">Type of Work</Text>
+                                                        <Text gridColumn="span 4" fontSize="10px" fontWeight="700" color="gray.600" textTransform="uppercase">Ledger</Text>
+                                                        <Text gridColumn="span 2" fontSize="10px" fontWeight="700" color="gray.600" textTransform="uppercase">Short Name</Text>
+                                                        <Text gridColumn="span 2" fontSize="10px" fontWeight="700" color="gray.600" textTransform="uppercase" textAlign="right">Amount (₹)</Text>
+                                                        <Text gridColumn="span 1" fontSize="10px" fontWeight="700" color="gray.600" textTransform="uppercase" textAlign="center">Action</Text>
+                                                    </SimpleGrid>
+                                                    <VStack spacing={0} align="stretch">
                                                         {ledgerItems.map((item, idx) => (
-                                                            <Flex key={idx} bg="white" p={2} borderRadius="lg" align="center" gap={2} border="1px solid" borderColor="gray.100">
-                                                                <Text flex={1} fontSize="xs" fontWeight="bold" color="gray.800">{item.ledger}</Text>
-                                                                <Input
-                                                                    w="100px"
-                                                                    size="xs"
-                                                                    type="number"
-                                                                    fontWeight="bold"
-                                                                    color="teal.700"
-                                                                    textAlign="right"
-                                                                    bg="teal.50"
-                                                                    borderRadius="md"
-                                                                    value={item.amount}
-                                                                    onChange={(e) => setLedgerItems(prev => {
-                                                                        const copy = [...prev];
-                                                                        copy[idx] = { ...copy[idx], amount: e.target.value };
-                                                                        return copy;
-                                                                    })}
-                                                                />
-                                                                <IconButton
-                                                                    icon={<FaEdit />}
-                                                                    aria-label="Edit ledger"
-                                                                    size="xs"
-                                                                    colorScheme="blue"
-                                                                    variant="ghost"
-                                                                    onClick={() => {
-                                                                        setCurrentLedgerForm({
-                                                                            editingIndex: idx,
-                                                                            ledger: item.ledger || '',
-                                                                            shortName: item.shortName || '',
-                                                                            amount: item.amount || '',
-                                                                            hsnSac: item.hsnSac || ''
-                                                                        });
-                                                                        setLedgerPopup({ isOpen: true });
-                                                                    }}
-                                                                />
-                                                                <IconButton
-                                                                    icon={<FaTrash />}
-                                                                    aria-label="Remove ledger"
-                                                                    size="xs"
-                                                                    colorScheme="red"
-                                                                    variant="ghost"
-                                                                    onClick={() => setLedgerItems(prev => prev.filter((_, i) => i !== idx))}
-                                                                />
-                                                            </Flex>
+                                                            <SimpleGrid
+                                                                key={idx}
+                                                                columns={{ base: 1, md: 12 }}
+                                                                spacing={2.5}
+                                                                px={3}
+                                                                py={2}
+                                                                alignItems="center"
+                                                                borderBottom={idx < ledgerItems.length - 1 ? '1px solid' : 'none'}
+                                                                borderColor="gray.100"
+                                                            >
+                                                                <Box gridColumn={{ md: 'span 3' }} minW={0}>
+                                                                    {renderWorkTypeCombobox(
+                                                                        idx,
+                                                                        item.workType || '',
+                                                                        (val) => setLedgerItems(prev => {
+                                                                            const copy = [...prev];
+                                                                            copy[idx] = { ...copy[idx], workType: val };
+                                                                            return copy;
+                                                                        }),
+                                                                        '34px'
+                                                                    )}
+                                                                </Box>
+                                                                <Box gridColumn={{ md: 'span 4' }} minW={0}>
+                                                                    <Select
+                                                                        placeholder="— Select Ledger —"
+                                                                        size="xs"
+                                                                        h="34px"
+                                                                        borderRadius="md"
+                                                                        bg="white"
+                                                                        borderColor="gray.300"
+                                                                        value={item.ledger || ''}
+                                                                        onChange={(e) => {
+                                                                            const val = e.target.value;
+                                                                            if (val === '__CREATE_NEW__') {
+                                                                                setCurrentLedgerForm({
+                                                                                    editingIndex: idx,
+                                                                                    workType: item.workType || '',
+                                                                                    ledger: '',
+                                                                                    shortName: '',
+                                                                                    amount: item.amount || '',
+                                                                                    hsnSac: ''
+                                                                                });
+                                                                                setLedgerPopup({ isOpen: true });
+                                                                                return;
+                                                                            }
+                                                                            const matched = val ? (ledgerDetailsMap[val] || null) : null;
+                                                                            setLedgerItems(prev => {
+                                                                                const copy = [...prev];
+                                                                                copy[idx] = {
+                                                                                    ...copy[idx],
+                                                                                    ledger: val,
+                                                                                    shortName: matched?.shortName || '',
+                                                                                    amount: (copy[idx].amount !== '' && copy[idx].amount !== 0)
+                                                                                        ? copy[idx].amount
+                                                                                        : (matched?.amount || ''),
+                                                                                    hsnSac: matched?.hsnSac || ''
+                                                                                };
+                                                                                return copy;
+                                                                            });
+                                                                        }}
+                                                                    >
+                                                                        <option value="__CREATE_NEW__">+ Create New Ledger</option>
+                                                                        <option disabled>──────────────────</option>
+                                                                        {Array.from(new Set([
+                                                                            ...ledgers,
+                                                                            ...ledgerItems.map(li => li.ledger).filter(Boolean)
+                                                                        ])).map((l, i) => <option key={i} value={l}>{l}</option>)}
+                                                                    </Select>
+                                                                </Box>
+                                                                <Box gridColumn={{ md: 'span 2' }} minW={0}>
+                                                                    <Input
+                                                                        size="xs"
+                                                                        h="34px"
+                                                                        borderRadius="md"
+                                                                        borderColor="gray.300"
+                                                                        placeholder="Short Name"
+                                                                        value={item.shortName || ''}
+                                                                        onChange={(e) => setLedgerItems(prev => {
+                                                                            const copy = [...prev];
+                                                                            copy[idx] = { ...copy[idx], shortName: e.target.value };
+                                                                            return copy;
+                                                                        })}
+                                                                    />
+                                                                </Box>
+                                                                <Box gridColumn={{ md: 'span 2' }} minW={0}>
+                                                                    <Input
+                                                                        size="xs"
+                                                                        h="34px"
+                                                                        type="number"
+                                                                        fontWeight="semibold"
+                                                                        color="gray.800"
+                                                                        textAlign="right"
+                                                                        borderColor="gray.300"
+                                                                        borderRadius="md"
+                                                                        placeholder="0.00"
+                                                                        value={item.amount}
+                                                                        onChange={(e) => setLedgerItems(prev => {
+                                                                            const copy = [...prev];
+                                                                            copy[idx] = { ...copy[idx], amount: e.target.value };
+                                                                            return copy;
+                                                                        })}
+                                                                    />
+                                                                </Box>
+                                                                <HStack gridColumn={{ md: 'span 1' }} justify="center" spacing={1}>
+                                                                    <IconButton
+                                                                        icon={<FaEdit />}
+                                                                        aria-label="Edit ledger"
+                                                                        size="xs"
+                                                                        color="gray.600"
+                                                                        _hover={{ bg: 'gray.100', color: 'gray.800' }}
+                                                                        variant="ghost"
+                                                                        onClick={() => {
+                                                                            setCurrentLedgerForm({
+                                                                                editingIndex: idx,
+                                                                                workType: item.workType || '',
+                                                                                ledger: item.ledger || '',
+                                                                                shortName: item.shortName || '',
+                                                                                amount: item.amount || '',
+                                                                                hsnSac: item.hsnSac || ''
+                                                                            });
+                                                                            setLedgerPopup({ isOpen: true });
+                                                                        }}
+                                                                    />
+                                                                    <IconButton
+                                                                        icon={<FaTrash />}
+                                                                        aria-label="Remove ledger"
+                                                                        size="xs"
+                                                                        color="gray.500"
+                                                                        _hover={{ bg: 'red.50', color: 'red.600' }}
+                                                                        variant="ghost"
+                                                                        onClick={() => {
+                                                                            if (ledgerItems.length === 1) {
+                                                                                setLedgerItems([{ ...EMPTY_LEDGER_ROW }]);
+                                                                            } else {
+                                                                                setLedgerItems(prev => prev.filter((_, i) => i !== idx));
+                                                                            }
+                                                                        }}
+                                                                    />
+                                                                </HStack>
+                                                            </SimpleGrid>
                                                         ))}
                                                     </VStack>
-                                                )}
+                                                </Box>
                                             </Box>
 
                                             <Box bg="gray.50" p={4} borderRadius="lg" border="1px solid" borderColor="gray.200">
@@ -11649,10 +12076,12 @@ const SiteMasterForm = () => {
                             <Box w="full" bg="orange.50" p={4} borderRadius="2xl" border="1px solid" borderColor="orange.100">
                                 <Text fontSize="10px" fontWeight="black" color="orange.600" textTransform="uppercase" mb={2}>Ledgers & Budget</Text>
                                 <VStack align="stretch" spacing={2}>
-                                    {viewSite.ledgerItems?.filter(li => li.ledger && li.amount).map((li, idx) => (
+                                    {viewSite.ledgerItems?.filter(li => li.ledger && (li.amount !== '' && li.amount !== null && li.amount !== undefined)).map((li, idx) => (
                                         <HStack key={idx} justify="space-between" borderBottom="1px dashed" borderColor="orange.200" pb={1}>
-                                            <Text fontSize="xs" color="gray.700">{li.ledger}</Text>
-                                            <Text fontSize="xs" fontWeight="bold">₹{li.amount?.toLocaleString()}</Text>
+                                            <Text fontSize="xs" color="gray.700">
+                                                {li.workType ? `${li.workType} • ` : ''}{li.ledger}{li.shortName ? ` (${li.shortName})` : ''}
+                                            </Text>
+                                            <Text fontSize="xs" fontWeight="bold">₹{Number(li.amount || 0).toLocaleString()}</Text>
                                         </HStack>
                                     ))}
                                     <HStack justify="space-between" pt={1}>
@@ -11790,21 +12219,59 @@ const SiteMasterForm = () => {
                             toast({ title: "Ledger name is required", status: "warning", duration: 2000 });
                             return;
                         }
-                        const itemData = {
-                            ledger: currentLedgerForm.ledger.trim(),
-                            shortName: currentLedgerForm.shortName.trim(),
-                            amount: parseFloat(currentLedgerForm.amount) || 0,
-                            hsnSac: currentLedgerForm.hsnSac.trim()
-                        };
+                        const ledgerNameTrimmed = currentLedgerForm.ledger.trim();
+                        const shortNameTrimmed = currentLedgerForm.shortName.trim();
+                        const hsnSacTrimmed = currentLedgerForm.hsnSac.trim();
+                        const parsedAmt = parseFloat(currentLedgerForm.amount) || 0;
+
+                        setLedgers(prev => (prev.includes(ledgerNameTrimmed) ? prev : [...prev, ledgerNameTrimmed]));
+                        setLedgerDetailsMap(prev => ({
+                            ...prev,
+                            [ledgerNameTrimmed]: {
+                                shortName: shortNameTrimmed,
+                                amount: parsedAmt,
+                                hsnSac: hsnSacTrimmed
+                            }
+                        }));
+
                         if (currentLedgerForm.editingIndex !== null) {
                             setLedgerItems(prev => {
                                 const copy = [...prev];
-                                copy[currentLedgerForm.editingIndex] = itemData;
+                                const existing = copy[currentLedgerForm.editingIndex] || {};
+                                copy[currentLedgerForm.editingIndex] = {
+                                    ...existing,
+                                    workType: (existing.workType || currentLedgerForm.workType || '').trim(),
+                                    ledger: ledgerNameTrimmed,
+                                    shortName: shortNameTrimmed,
+                                    hsnSac: hsnSacTrimmed,
+                                    amount: existing.amount !== undefined && existing.amount !== '' ? existing.amount : (parsedAmt || '')
+                                };
                                 return copy;
                             });
                             toast({ title: "Ledger item updated", status: "success", duration: 2000 });
                         } else {
-                            setLedgerItems(prev => [...prev, itemData]);
+                            setLedgerItems(prev => {
+                                const emptyIdx = prev.findIndex(li => !li.ledger || !li.ledger.trim());
+                                if (emptyIdx !== -1) {
+                                    const copy = [...prev];
+                                    copy[emptyIdx] = {
+                                        ...copy[emptyIdx],
+                                        workType: (copy[emptyIdx].workType || currentLedgerForm.workType || '').trim(),
+                                        ledger: ledgerNameTrimmed,
+                                        shortName: shortNameTrimmed,
+                                        hsnSac: hsnSacTrimmed,
+                                        amount: copy[emptyIdx].amount !== '' ? copy[emptyIdx].amount : (parsedAmt || '')
+                                    };
+                                    return copy;
+                                }
+                                return [...prev, {
+                                    workType: (currentLedgerForm.workType || '').trim(),
+                                    ledger: ledgerNameTrimmed,
+                                    shortName: shortNameTrimmed,
+                                    amount: parsedAmt || '',
+                                    hsnSac: hsnSacTrimmed
+                                }];
+                            });
                             toast({ title: "Ledger item added", status: "success", duration: 2000 });
                         }
                         setLedgerPopup({ isOpen: false });
