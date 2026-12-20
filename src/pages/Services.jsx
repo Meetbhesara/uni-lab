@@ -7509,8 +7509,84 @@ const formatClientFolderPreview = (clientId, clientName) => {
     return `${String(clientId).trim()}-${cleanName}`;
 };
 
+const EMPTY_MASTER_OPTIONS = {
+    designation: { active: [], hidden: [] },
+    workType: { active: [], hidden: [] }
+};
+
+const mergeMasterOptionValues = (rawValues = [], activeValues = [], hiddenValues = [], extraValues = []) => {
+    const hiddenSet = new Set((hiddenValues || []).map(v => String(v || '').trim().toLowerCase()).filter(Boolean));
+    const seen = new Set();
+    const list = [];
+    const addVal = (raw) => {
+        const cleaned = String(raw || '').trim();
+        if (!cleaned) return;
+        const key = cleaned.toLowerCase();
+        if (hiddenSet.has(key) || seen.has(key)) return;
+        seen.add(key);
+        list.push(cleaned);
+    };
+    rawValues.forEach(addVal);
+    activeValues.forEach(addVal);
+    extraValues.forEach(addVal);
+    return list.sort((a, b) => a.localeCompare(b));
+};
+
+const applyMasterOptionUpdate = (prev, category, value, mode) => {
+    const trimmed = String(value || '').trim();
+    if (!trimmed) return prev;
+    const key = trimmed.toLowerCase();
+    const catState = prev?.[category] || { active: [], hidden: [] };
+    const nextActive = catState.active.filter(v => String(v || '').trim().toLowerCase() !== key);
+    const nextHidden = catState.hidden.filter(v => String(v || '').trim().toLowerCase() !== key);
+    if (mode === 'hide') {
+        nextHidden.push(trimmed);
+    } else {
+        nextActive.push(trimmed);
+    }
+    return {
+        ...prev,
+        [category]: { active: nextActive, hidden: nextHidden }
+    };
+};
+
+const MasterOptionDeleteModal = ({ pending, isDeleting, onClose, onConfirm }) => {
+    const categoryLabel = pending?.category === 'workType' ? 'Type of Work' : 'Designation';
+    return (
+        <Modal isOpen={Boolean(pending)} onClose={() => { if (!isDeleting) onClose(); }} isCentered size="sm">
+            <ModalOverlay bg="blackAlpha.500" />
+            <ModalContent borderRadius="lg" border="1px solid" borderColor="gray.200">
+                <ModalHeader fontSize="md" fontWeight="700" color="gray.800" borderBottom="1px solid" borderColor="gray.200" py={3}>
+                    Remove {categoryLabel} Option
+                </ModalHeader>
+                <ModalCloseButton isDisabled={isDeleting} />
+                <ModalBody py={4}>
+                    <VStack align="stretch" spacing={2.5}>
+                        <Text fontSize="sm" color="gray.700">
+                            Remove <Text as="span" fontWeight="700" color="gray.900">&quot;{pending?.value}&quot;</Text> from the {categoryLabel} dropdown list?
+                        </Text>
+                        <Text fontSize="xs" color="gray.600" bg="gray.50" p={2.5} borderRadius="md" border="1px solid" borderColor="gray.200">
+                            Super Admin action: Existing saved Client and Site records will keep their data unchanged. Only dropdown suggestions will hide this option.
+                        </Text>
+                    </VStack>
+                </ModalBody>
+                <ModalFooter bg="gray.50" borderTop="1px solid" borderColor="gray.200" py={3} gap={2}>
+                    <Button size="sm" variant="outline" bg="white" borderColor="gray.300" onClick={onClose} isDisabled={isDeleting}>
+                        Cancel
+                    </Button>
+                    <Button size="sm" colorScheme="red" onClick={onConfirm} isLoading={isDeleting}>
+                        Remove
+                    </Button>
+                </ModalFooter>
+            </ModalContent>
+        </Modal>
+    );
+};
+
 const ClientMasterForm = () => {
     const toast = useToast();
+    const { user } = useAuth();
+    const isSuperAdmin = Boolean(user?.isSuperAdmin);
     const [isLoading, setIsLoading] = useState(false);
     const [pincodeLoading, setPincodeLoading] = useState(false);
     const [pincodeError, setPincodeError] = useState('');
@@ -7527,6 +7603,9 @@ const ClientMasterForm = () => {
     const groupBoxRef = React.useRef(null);
     const [showDesignationDropdown, setShowDesignationDropdown] = useState(false);
     const [customCreatedDesignations, setCustomCreatedDesignations] = useState([]);
+    const [masterDesigState, setMasterDesigState] = useState({ active: [], hidden: [] });
+    const [pendingClientOptionDelete, setPendingClientOptionDelete] = useState(null);
+    const [isDeletingClientOption, setIsDeletingClientOption] = useState(false);
     const designationBoxRef = React.useRef(null);
     const [searchQuery, setSearchQuery] = useState('');
     const [viewMode, setViewMode] = useState('table');
@@ -7680,21 +7759,14 @@ const ClientMasterForm = () => {
     };
 
     const availableDesignations = useMemo(() => {
-        const seen = new Set();
-        const list = [];
-        const addDesig = (raw) => {
-            const cleaned = String(raw || '').trim();
-            if (!cleaned) return;
-            const key = cleaned.toLowerCase();
-            if (!seen.has(key)) {
-                seen.add(key);
-                list.push(cleaned);
-            }
-        };
-        clients.forEach(c => addDesig(c.contactPerson?.designation || c.contactPersonDesignation));
-        customCreatedDesignations.forEach(addDesig);
-        return list.sort((a, b) => a.localeCompare(b));
-    }, [clients, customCreatedDesignations]);
+        const clientDesigs = clients.map(c => c.contactPerson?.designation || c.contactPersonDesignation);
+        return mergeMasterOptionValues(
+            clientDesigs,
+            masterDesigState.active,
+            masterDesigState.hidden,
+            customCreatedDesignations
+        );
+    }, [clients, masterDesigState, customCreatedDesignations]);
 
     const designationSearchTerm = String(formData.contactPersonDesignation || '').trim().toLowerCase();
     const filteredDesignationOptions = availableDesignations.filter(d =>
@@ -7704,13 +7776,46 @@ const ClientMasterForm = () => {
         ? availableDesignations.some(d => d.toLowerCase() === designationSearchTerm)
         : true;
 
-    const selectOrCreateDesignation = (desigValue) => {
+    const selectOrCreateDesignation = (desigValue, isCreatingNew = false) => {
         const trimmed = String(desigValue || '').trim();
         setFormData(prev => ({ ...prev, contactPersonDesignation: trimmed }));
         if (trimmed && !availableDesignations.some(d => d.toLowerCase() === trimmed.toLowerCase())) {
             setCustomCreatedDesignations(prev => [...prev, trimmed]);
         }
+        if (trimmed && isCreatingNew) {
+            api.post('/master-options', { category: 'designation', value: trimmed })
+                .then(() => {
+                    setMasterDesigState(prev => applyMasterOptionUpdate({ designation: prev }, 'designation', trimmed, 'add').designation);
+                })
+                .catch(err => console.error('Failed to persist designation option:', err));
+        }
         setShowDesignationDropdown(false);
+    };
+
+    const handleConfirmDeleteClientDesignation = async () => {
+        if (!pendingClientOptionDelete?.value) return;
+        const valToRemove = pendingClientOptionDelete.value;
+        setIsDeletingClientOption(true);
+        try {
+            const res = await api.delete('/master-options', {
+                data: { category: 'designation', value: valToRemove }
+            });
+            if (res.data?.success) {
+                setMasterDesigState(prev => applyMasterOptionUpdate({ designation: prev }, 'designation', valToRemove, 'hide').designation);
+                setCustomCreatedDesignations(prev => prev.filter(d => d.toLowerCase() !== valToRemove.toLowerCase()));
+                toast({ title: 'Removed from Designation list', status: 'info', duration: 2500 });
+            }
+        } catch (err) {
+            toast({
+                title: 'Removal failed',
+                description: err.response?.data?.message || 'Only Super Admin can remove dropdown options',
+                status: 'error',
+                duration: 3000
+            });
+        } finally {
+            setIsDeletingClientOption(false);
+            setPendingClientOptionDelete(null);
+        }
     };
 
     const fetchNextId = async (clientNameParam = '') => {
@@ -7727,8 +7832,14 @@ const ClientMasterForm = () => {
 
     const fetchClients = async () => {
         try {
-            const res = await api.get('/client-master');
+            const [res, optRes] = await Promise.all([
+                api.get('/client-master'),
+                api.get('/master-options', { params: { category: 'designation' } }).catch(() => null)
+            ]);
             if (res.data.success) setClients(res.data.data);
+            if (optRes?.data?.success && optRes.data.data?.designation) {
+                setMasterDesigState(optRes.data.data.designation);
+            }
         } catch (err) { console.error(err); }
     };
 
@@ -8612,10 +8723,30 @@ const ClientMasterForm = () => {
                                                                                 selectOrCreateDesignation(desig);
                                                                             }}
                                                                         >
-                                                                            <Text fontSize="xs" fontWeight={isSelected ? '700' : '500'} color="gray.800" isTruncated>
+                                                                            <Text fontSize="xs" fontWeight={isSelected ? '700' : '500'} color="gray.800" isTruncated flex={1}>
                                                                                 {desig}
                                                                             </Text>
-                                                                            {isSelected && <Icon as={FaCheck} boxSize={3} color="gray.700" />}
+                                                                            <HStack spacing={1} flexShrink={0}>
+                                                                                {isSelected && <Icon as={FaCheck} boxSize={3} color="gray.700" />}
+                                                                                {isSuperAdmin && (
+                                                                                    <IconButton
+                                                                                        aria-label={`Remove ${desig}`}
+                                                                                        icon={<FaTrash size="10px" />}
+                                                                                        size="xs"
+                                                                                        minW="22px"
+                                                                                        h="22px"
+                                                                                        variant="ghost"
+                                                                                        color="gray.400"
+                                                                                        _hover={{ color: 'red.600', bg: 'red.50' }}
+                                                                                        onMouseDown={(e) => {
+                                                                                            e.preventDefault();
+                                                                                            e.stopPropagation();
+                                                                                            setShowDesignationDropdown(false);
+                                                                                            setPendingClientOptionDelete({ category: 'designation', value: desig });
+                                                                                        }}
+                                                                                    />
+                                                                                )}
+                                                                            </HStack>
                                                                         </Flex>
                                                                     );
                                                                 })}
@@ -8632,7 +8763,7 @@ const ClientMasterForm = () => {
                                                                         _hover={{ bg: 'gray.100' }}
                                                                         onMouseDown={(e) => {
                                                                             e.preventDefault();
-                                                                            selectOrCreateDesignation(formData.contactPersonDesignation);
+                                                                            selectOrCreateDesignation(formData.contactPersonDesignation, true);
                                                                         }}
                                                                     >
                                                                         <Icon as={FaPlus} boxSize={3} color="gray.700" />
@@ -10040,6 +10171,13 @@ const ClientMasterForm = () => {
                     </AlertDialogContent>
                 </AlertDialogOverlay>
             </AlertDialog>
+
+            <MasterOptionDeleteModal
+                pending={pendingClientOptionDelete}
+                isDeleting={isDeletingClientOption}
+                onClose={() => setPendingClientOptionDelete(null)}
+                onConfirm={handleConfirmDeleteClientDesignation}
+            />
         </Box>
     );
 };
@@ -10055,6 +10193,8 @@ const normalizeSiteStatus = (status) => {
 
 const SiteMasterForm = () => {
     const toast = useToast();
+    const { user } = useAuth();
+    const isSuperAdmin = Boolean(user?.isSuperAdmin);
     const [isLoading, setIsLoading] = useState(false);
     const [clients, setClients] = useState([]);
     const [employees, setEmployees] = useState([]);
@@ -10094,12 +10234,22 @@ const SiteMasterForm = () => {
     });
     const [ledgerPopup, setLedgerPopup] = useState({ isOpen: false });
     const [contactPersons, setContactPersons] = useState([{ name: '', designation: '', phone: '' }]);
+    const [activeContactDesigIdx, setActiveContactDesigIdx] = useState(null);
+    const [customCreatedContactDesigs, setCustomCreatedContactDesigs] = useState([]);
+    const contactPersonsSectionRef = useRef(null);
+    const [masterOptions, setMasterOptions] = useState(EMPTY_MASTER_OPTIONS);
+    const [pendingSiteOptionDelete, setPendingSiteOptionDelete] = useState(null);
+    const [isDeletingSiteOption, setIsDeletingSiteOption] = useState(false);
     const [docs, setDocs] = useState([]);
     const [existingDocs, setExistingDocs] = useState([]);
     const [removedDocs, setRemovedDocs] = useState([]);
     const [clientSearchText, setClientSearchText] = useState('');
     const [showClientDropdown, setShowClientDropdown] = useState(false);
     const clientDropdownRef = useRef(null);
+    const [quickClientId, setQuickClientId] = useState('');
+    const [quickClientSearchText, setQuickClientSearchText] = useState('');
+    const [showQuickClientDropdown, setShowQuickClientDropdown] = useState(false);
+    const quickClientDropdownRef = useRef(null);
     const [quickSiteId, setQuickSiteId] = useState('');
     const [quickSiteSearchText, setQuickSiteSearchText] = useState('');
     const [showQuickSiteDropdown, setShowQuickSiteDropdown] = useState(false);
@@ -10114,11 +10264,17 @@ const SiteMasterForm = () => {
             if (clientDropdownRef.current && !clientDropdownRef.current.contains(event.target)) {
                 setShowClientDropdown(false);
             }
+            if (quickClientDropdownRef.current && !quickClientDropdownRef.current.contains(event.target)) {
+                setShowQuickClientDropdown(false);
+            }
             if (quickSiteDropdownRef.current && !quickSiteDropdownRef.current.contains(event.target)) {
                 setShowQuickSiteDropdown(false);
             }
             if (ledgerSectionRef.current && !ledgerSectionRef.current.contains(event.target)) {
                 setActiveWorkTypeKey(null);
+            }
+            if (contactPersonsSectionRef.current && !contactPersonsSectionRef.current.contains(event.target)) {
+                setActiveContactDesigIdx(null);
             }
         };
         document.addEventListener('mousedown', handleOutsideClientClick);
@@ -10126,28 +10282,22 @@ const SiteMasterForm = () => {
     }, []);
 
     const availableWorkTypes = useMemo(() => {
-        const seen = new Set();
-        const list = [];
-        const addType = (raw) => {
-            const cleaned = String(raw || '').trim();
-            if (!cleaned) return;
-            const key = cleaned.toLowerCase();
-            if (!seen.has(key)) {
-                seen.add(key);
-                list.push(cleaned);
-            }
-        };
+        const siteWorkTypes = [];
         allSites.forEach(s => {
-            addType(s.workForAppley);
+            siteWorkTypes.push(s.workForAppley);
             if (Array.isArray(s.ledgerItems)) {
-                s.ledgerItems.forEach(li => addType(li?.workType));
+                s.ledgerItems.forEach(li => siteWorkTypes.push(li?.workType));
             }
         });
-        customCreatedWorkTypes.forEach(addType);
-        return list.sort((a, b) => a.localeCompare(b));
-    }, [allSites, customCreatedWorkTypes]);
+        return mergeMasterOptionValues(
+            siteWorkTypes,
+            masterOptions.workType?.active,
+            masterOptions.workType?.hidden,
+            customCreatedWorkTypes
+        );
+    }, [allSites, masterOptions.workType, customCreatedWorkTypes]);
 
-    const selectOrCreateWorkType = (targetKey, typeValue) => {
+    const selectOrCreateWorkType = (targetKey, typeValue, isCreatingNew = false) => {
         const trimmed = String(typeValue || '').trim();
         if (typeof targetKey === 'number') {
             setLedgerItems(prev => {
@@ -10159,35 +10309,100 @@ const SiteMasterForm = () => {
         if (trimmed && !availableWorkTypes.some(w => w.toLowerCase() === trimmed.toLowerCase())) {
             setCustomCreatedWorkTypes(prev => [...prev, trimmed]);
         }
+        if (trimmed && isCreatingNew) {
+            api.post('/master-options', { category: 'workType', value: trimmed })
+                .then(() => {
+                    setMasterOptions(prev => applyMasterOptionUpdate(prev, 'workType', trimmed, 'add'));
+                })
+                .catch(err => console.error('Failed to persist work type option:', err));
+        }
         setActiveWorkTypeKey(null);
+    };
+
+    const availableContactDesignations = useMemo(() => {
+        const siteDesigs = [];
+        allSites.forEach(s => {
+            if (Array.isArray(s.contactPersons)) {
+                s.contactPersons.forEach(cp => siteDesigs.push(cp?.designation));
+            }
+        });
+        clients.forEach(c => siteDesigs.push(c.contactPerson?.designation || c.contactPersonDesignation));
+        return mergeMasterOptionValues(
+            siteDesigs,
+            masterOptions.designation?.active,
+            masterOptions.designation?.hidden,
+            customCreatedContactDesigs
+        );
+    }, [allSites, clients, masterOptions.designation, customCreatedContactDesigs]);
+
+    const selectOrCreateContactDesig = (idx, desigValue, isCreatingNew = false) => {
+        const trimmed = String(desigValue || '').trim();
+        handleArrayChange(setContactPersons, idx, 'designation', trimmed);
+        if (trimmed && !availableContactDesignations.some(d => d.toLowerCase() === trimmed.toLowerCase())) {
+            setCustomCreatedContactDesigs(prev => [...prev, trimmed]);
+        }
+        if (trimmed && isCreatingNew) {
+            api.post('/master-options', { category: 'designation', value: trimmed })
+                .then(() => {
+                    setMasterOptions(prev => applyMasterOptionUpdate(prev, 'designation', trimmed, 'add'));
+                })
+                .catch(err => console.error('Failed to persist designation option:', err));
+        }
+        setActiveContactDesigIdx(null);
+    };
+
+    const handleConfirmDeleteSiteOption = async () => {
+        if (!pendingSiteOptionDelete?.category || !pendingSiteOptionDelete?.value) return;
+        const { category, value: valToRemove } = pendingSiteOptionDelete;
+        setIsDeletingSiteOption(true);
+        try {
+            const res = await api.delete('/master-options', {
+                data: { category, value: valToRemove }
+            });
+            if (res.data?.success) {
+                setMasterOptions(prev => applyMasterOptionUpdate(prev, category, valToRemove, 'hide'));
+                if (category === 'workType') {
+                    setCustomCreatedWorkTypes(prev => prev.filter(w => w.toLowerCase() !== valToRemove.toLowerCase()));
+                } else {
+                    setCustomCreatedContactDesigs(prev => prev.filter(d => d.toLowerCase() !== valToRemove.toLowerCase()));
+                }
+                toast({
+                    title: `Removed from ${category === 'workType' ? 'Type of Work' : 'Designation'} list`,
+                    status: 'info',
+                    duration: 2500
+                });
+            }
+        } catch (err) {
+            toast({
+                title: 'Removal failed',
+                description: err.response?.data?.message || 'Only Super Admin can remove dropdown options',
+                status: 'error',
+                duration: 3000
+            });
+        } finally {
+            setIsDeletingSiteOption(false);
+            setPendingSiteOptionDelete(null);
+        }
     };
 
     const selectedClientObj = useMemo(() => {
         return clients.find(c => String(c._id) === String(formData.client)) || null;
     }, [clients, formData.client]);
 
+    const selectedQuickClientObj = useMemo(() => {
+        return clients.find(c => String(c._id) === String(quickClientId)) || null;
+    }, [clients, quickClientId]);
+
     const selectedQuickSiteObj = useMemo(() => {
         return allSites.find(s => String(s._id) === String(quickSiteId)) || null;
     }, [allSites, quickSiteId]);
 
-    const filteredClientOptions = useMemo(() => {
-        const excludedClientId = String(selectedQuickSiteObj?.client?._id || selectedQuickSiteObj?.client || '').trim();
-        const excludedClientCode = String(
-            selectedQuickSiteObj?.client?.clientId ||
-            (selectedQuickSiteObj?.siteId ? String(selectedQuickSiteObj.siteId).split('-')[0] : '')
-        ).trim().toLowerCase();
-
-        const eligibleClients = clients.filter(c => {
-            if (excludedClientId && String(c._id) === excludedClientId) return false;
-            if (excludedClientCode && String(c.clientId || '').trim().toLowerCase() === excludedClientCode) return false;
-            return true;
-        });
-
-        const q = clientSearchText.trim().toLowerCase();
-        const selectedLabel = selectedClientObj ? `${selectedClientObj.clientId} - ${selectedClientObj.clientName}`.toLowerCase() : '';
+    const filterAndSortClients = (sourceList, searchText, selectedObj) => {
+        const q = String(searchText || '').trim().toLowerCase();
+        const selectedLabel = selectedObj ? `${selectedObj.clientId} - ${selectedObj.clientName}`.toLowerCase() : '';
         const matches = !q || (selectedLabel && q === selectedLabel)
-            ? eligibleClients
-            : eligibleClients.filter(c => {
+            ? sourceList
+            : sourceList.filter(c => {
                 const phoneStr = String(
                     (Array.isArray(c.contactNumbers) && c.contactNumbers.join(' ')) ||
                     c.contactPerson?.phone ||
@@ -10201,40 +10416,104 @@ const SiteMasterForm = () => {
                     phoneStr.includes(q)
                 );
             });
-        return matches.sort((a, b) => {
+        return [...matches].sort((a, b) => {
             const idCmp = String(a.clientId || '').localeCompare(String(b.clientId || ''), undefined, { numeric: true, sensitivity: 'base' });
             if (idCmp !== 0) return idCmp;
             return String(a.clientName || '').localeCompare(String(b.clientName || ''), undefined, { sensitivity: 'base' });
         });
-    }, [clients, clientSearchText, selectedClientObj, selectedQuickSiteObj]);
+    };
+
+    const filteredClientOptions = useMemo(() => {
+        const excludedCopyClientId = String(quickClientId || '').trim();
+        const eligible = excludedCopyClientId
+            ? clients.filter(c => String(c._id) !== excludedCopyClientId)
+            : clients;
+        return filterAndSortClients(eligible, clientSearchText, selectedClientObj);
+    }, [clients, clientSearchText, selectedClientObj, quickClientId]);
+
+    const filteredQuickClientOptions = useMemo(() => {
+        const clientIdsWithSites = new Set(
+            allSites.map(s => String(s.client?._id || s.client || '').trim()).filter(Boolean)
+        );
+        const excludedTargetClientId = String(formData.client || '').trim();
+        const eligibleClients = clients.filter(c => {
+            const cid = String(c._id);
+            if (!clientIdsWithSites.has(cid)) return false;
+            if (excludedTargetClientId && cid === excludedTargetClientId) return false;
+            return true;
+        });
+        return filterAndSortClients(eligibleClients, quickClientSearchText, selectedQuickClientObj);
+    }, [allSites, clients, formData.client, quickClientSearchText, selectedQuickClientObj]);
 
     const filteredQuickSiteOptions = useMemo(() => {
-        const currentClientId = String(formData.client || '').trim();
-        const sitesWithValidClient = allSites.filter(s => {
+        const sourceClientId = String(quickClientId || '').trim();
+        if (!sourceClientId) return [];
+        const clientSites = allSites.filter(s => {
             const cid = String(s.client?._id || s.client || '').trim();
-            if (!cid) return false;
-            if (currentClientId && cid === currentClientId) return false;
-            if (clients.length > 0) {
-                return clients.some(c => String(c._id) === cid);
-            }
-            return Boolean(s.client?.clientName);
+            return cid === sourceClientId;
         });
         const q = quickSiteSearchText.trim().toLowerCase();
         const selectedLabel = selectedQuickSiteObj
             ? `${selectedQuickSiteObj.siteId ? selectedQuickSiteObj.siteId + ' - ' : ''}${selectedQuickSiteObj.siteName || ''}`.toLowerCase()
             : '';
         const matches = !q || (selectedLabel && q === selectedLabel)
-            ? sitesWithValidClient
-            : sitesWithValidClient.filter(s =>
+            ? clientSites
+            : clientSites.filter(s =>
                 (s.siteId || '').toLowerCase().includes(q) ||
                 (s.siteName || '').toLowerCase().includes(q)
             );
-        return matches.sort((a, b) => {
+        return [...matches].sort((a, b) => {
             const idCmp = String(a.siteId || '').localeCompare(String(b.siteId || ''), undefined, { numeric: true, sensitivity: 'base' });
             if (idCmp !== 0) return idCmp;
             return String(a.siteName || '').localeCompare(String(b.siteName || ''), undefined, { sensitivity: 'base' });
         });
-    }, [allSites, clients, formData.client, quickSiteSearchText, selectedQuickSiteObj]);
+    }, [allSites, quickClientId, quickSiteSearchText, selectedQuickSiteObj]);
+
+    const handleSelectQuickClient = (clientObj) => {
+        const hadQuickSite = Boolean(quickSiteId);
+        if (!clientObj) {
+            setQuickClientId('');
+            setQuickClientSearchText('');
+            setShowQuickClientDropdown(false);
+            setQuickSiteId('');
+            setQuickSiteSearchText('');
+            setShowQuickSiteDropdown(false);
+            setActiveWorkTypeKey(null);
+            if (hadQuickSite && !editId) {
+                setFormData(prev => ({
+                    ...prev,
+                    siteName: '',
+                    siteLocation: '',
+                    siteAddress: '',
+                    workForAppley: ''
+                }));
+            }
+            return;
+        }
+        if (formData.client && String(clientObj._id) === String(formData.client)) {
+            toast({ title: 'Copy Client and Select Client cannot be the same', status: 'warning', duration: 2500 });
+            return;
+        }
+        const isChangingQuickClient = String(quickClientId || '') !== String(clientObj._id);
+        setQuickClientId(clientObj._id);
+        setQuickClientSearchText(`${clientObj.clientId} - ${clientObj.clientName}`);
+        setShowQuickClientDropdown(false);
+        if (isChangingQuickClient) {
+            setQuickSiteId('');
+            setQuickSiteSearchText('');
+            setShowQuickSiteDropdown(false);
+            setActiveWorkTypeKey(null);
+            if (hadQuickSite && !editId) {
+                setFormData(prev => ({
+                    ...prev,
+                    siteName: '',
+                    siteLocation: '',
+                    siteAddress: '',
+                    workForAppley: ''
+                }));
+            }
+        }
+    };
 
     const handleSelectQuickSite = (siteObj) => {
         if (!siteObj) {
@@ -10253,30 +10532,14 @@ const SiteMasterForm = () => {
             }
             return;
         }
-        const ownerClientId = String(siteObj.client?._id || siteObj.client || '').trim();
-        const ownerClientCode = String(
-            siteObj.client?.clientId ||
-            (siteObj.siteId ? String(siteObj.siteId).split('-')[0] : '')
-        ).trim().toLowerCase();
 
         setQuickSiteId(siteObj._id);
         setQuickSiteSearchText(`${siteObj.siteId ? siteObj.siteId + ' - ' : ''}${siteObj.siteName || ''}`);
         setShowQuickSiteDropdown(false);
         setActiveWorkTypeKey(null);
 
-        const currentSelectedClient = clients.find(c => String(c._id) === String(formData.client));
-        const isSameOwningClient =
-            (ownerClientId && String(formData.client || '') === ownerClientId) ||
-            (ownerClientCode && currentSelectedClient && String(currentSelectedClient.clientId || '').trim().toLowerCase() === ownerClientCode);
-
-        if (isSameOwningClient) {
-            setClientSearchText('');
-            setNextSiteId('');
-        }
-
         setFormData(prev => ({
             ...prev,
-            client: isSameOwningClient ? '' : prev.client,
             siteName: (siteObj.siteName || '').toUpperCase(),
             siteLocation: siteObj.siteLocation || '',
             siteAddress: siteObj.siteAddress || '',
@@ -10293,10 +10556,11 @@ const SiteMasterForm = () => {
 
     const fetchInitial = async () => {
         try {
-            const [cRes, eRes, lRes] = await Promise.all([
+            const [cRes, eRes, lRes, optRes] = await Promise.all([
                 api.get('/client-master'),
                 api.get('/employee-master'),
-                api.get('/site-master/ledgers')
+                api.get('/site-master/ledgers'),
+                api.get('/master-options').catch(() => null)
             ]);
             if (cRes.data.success) {
                 setClients(cRes.data.data);
@@ -10305,6 +10569,12 @@ const SiteMasterForm = () => {
             if (lRes.data.success) {
                 setLedgers(lRes.data.data);
                 if (lRes.data.details) setLedgerDetailsMap(lRes.data.details);
+            }
+            if (optRes?.data?.success && optRes.data.data) {
+                setMasterOptions({
+                    designation: optRes.data.data.designation || { active: [], hidden: [] },
+                    workType: optRes.data.data.workType || { active: [], hidden: [] }
+                });
             }
             await fetchSites(searchQuery);
         } catch (error) {
@@ -10368,11 +10638,26 @@ const SiteMasterForm = () => {
         toast({ title: 'Ledger item added', status: 'success', duration: 2000 });
     };
 
-    const renderWorkTypeCombobox = (targetKey, currentVal, onInputChange, inputHeight = '36px') => {
-        const isOpen = activeWorkTypeKey === targetKey;
+    const renderCreatableCombobox = ({
+        isOpen,
+        onOpen,
+        onClose,
+        onToggle,
+        options,
+        currentVal,
+        onInputChange,
+        onSelectOrCreate,
+        onDeleteOption,
+        placeholder,
+        emptyText,
+        inputHeight = '36px',
+        fontSize = 'xs',
+        clearAriaLabel = 'Clear',
+        toggleAriaLabel = 'Toggle options'
+    }) => {
         const q = String(currentVal || '').trim().toLowerCase();
-        const matches = availableWorkTypes.filter(w => !q || w.toLowerCase().includes(q));
-        const exact = q ? availableWorkTypes.some(w => w.toLowerCase() === q) : true;
+        const matches = options.filter(opt => !q || opt.toLowerCase().includes(q));
+        const exact = q ? options.some(opt => opt.toLowerCase() === q) : true;
         return (
             <Box position="relative" w="full" minW={0}>
                 <HStack
@@ -10385,27 +10670,27 @@ const SiteMasterForm = () => {
                 >
                     <Input
                         variant="unstyled"
-                        fontSize="xs"
-                        placeholder="Type of work..."
+                        fontSize={fontSize}
+                        placeholder={placeholder}
                         value={currentVal || ''}
-                        onFocus={() => setActiveWorkTypeKey(targetKey)}
+                        onFocus={onOpen}
                         onChange={(e) => {
                             onInputChange(e.target.value);
-                            setActiveWorkTypeKey(targetKey);
+                            onOpen();
                         }}
                         onKeyDown={(e) => {
                             if (e.key === 'Enter' && String(currentVal || '').trim()) {
                                 e.preventDefault();
-                                selectOrCreateWorkType(targetKey, currentVal);
+                                onSelectOrCreate(currentVal, !exact);
                             } else if (e.key === 'Escape') {
-                                setActiveWorkTypeKey(null);
+                                onClose();
                             }
                         }}
                         autoComplete="off"
                     />
                     {currentVal && (
                         <IconButton
-                            aria-label="Clear work type"
+                            aria-label={clearAriaLabel}
                             icon={<FaTimes size="9px" />}
                             size="xs"
                             minW="18px"
@@ -10414,19 +10699,19 @@ const SiteMasterForm = () => {
                             color="gray.400"
                             onClick={() => {
                                 onInputChange('');
-                                setActiveWorkTypeKey(targetKey);
+                                onOpen();
                             }}
                         />
                     )}
                     <IconButton
-                        aria-label="Toggle work types"
+                        aria-label={toggleAriaLabel}
                         icon={<Icon as={FaChevronDown} boxSize={2.5} />}
                         size="xs"
                         minW="18px"
                         h="18px"
                         variant="ghost"
                         color="gray.500"
-                        onClick={() => setActiveWorkTypeKey(isOpen ? null : targetKey)}
+                        onClick={onToggle}
                     />
                 </HStack>
 
@@ -10442,31 +10727,52 @@ const SiteMasterForm = () => {
                         boxShadow="lg"
                         border="1px solid"
                         borderColor="gray.300"
-                        zIndex={55}
+                        zIndex={60}
                         maxH="190px"
                         overflowY="auto"
                     >
-                        {matches.map((wt) => {
-                            const isSelected = q === wt.toLowerCase();
+                        {matches.map((opt) => {
+                            const isSelected = q === opt.toLowerCase();
                             return (
                                 <Flex
-                                    key={wt}
+                                    key={opt}
                                     px={2.5}
                                     py={1.5}
                                     align="center"
                                     justify="space-between"
+                                    gap={1.5}
                                     cursor="pointer"
                                     bg={isSelected ? 'gray.100' : 'white'}
                                     _hover={{ bg: 'gray.50' }}
                                     onMouseDown={(e) => {
                                         e.preventDefault();
-                                        selectOrCreateWorkType(targetKey, wt);
+                                        onSelectOrCreate(opt, false);
                                     }}
                                 >
-                                    <Text fontSize="xs" fontWeight={isSelected ? '700' : '500'} color="gray.800" isTruncated>
-                                        {wt}
+                                    <Text fontSize={fontSize} fontWeight={isSelected ? '700' : '500'} color="gray.800" isTruncated flex={1}>
+                                        {opt}
                                     </Text>
-                                    {isSelected && <Icon as={FaCheck} boxSize={2.5} color="gray.700" />}
+                                    <HStack spacing={1} flexShrink={0}>
+                                        {isSelected && <Icon as={FaCheck} boxSize={2.5} color="gray.700" />}
+                                        {onDeleteOption && (
+                                            <IconButton
+                                                aria-label={`Remove ${opt}`}
+                                                icon={<FaTrash size="10px" />}
+                                                size="xs"
+                                                minW="20px"
+                                                h="20px"
+                                                variant="ghost"
+                                                color="gray.400"
+                                                _hover={{ color: 'red.600', bg: 'red.50' }}
+                                                onMouseDown={(e) => {
+                                                    e.preventDefault();
+                                                    e.stopPropagation();
+                                                    onClose();
+                                                    onDeleteOption(opt);
+                                                }}
+                                            />
+                                        )}
+                                    </HStack>
                                 </Flex>
                             );
                         })}
@@ -10483,18 +10789,18 @@ const SiteMasterForm = () => {
                                 _hover={{ bg: 'gray.100' }}
                                 onMouseDown={(e) => {
                                     e.preventDefault();
-                                    selectOrCreateWorkType(targetKey, currentVal);
+                                    onSelectOrCreate(currentVal, true);
                                 }}
                             >
                                 <Icon as={FaPlus} boxSize={2.5} color="gray.700" />
-                                <Text fontSize="xs" fontWeight="700" color="gray.800" isTruncated>
+                                <Text fontSize={fontSize} fontWeight="700" color="gray.800" isTruncated>
                                     Add &quot;{String(currentVal).trim()}&quot;
                                 </Text>
                             </Flex>
                         )}
                         {matches.length === 0 && !String(currentVal || '').trim() && (
                             <Text px={2.5} py={2} fontSize="11px" color="gray.500">
-                                No work types yet — type to add one
+                                {emptyText}
                             </Text>
                         )}
                     </Box>
@@ -10502,6 +10808,44 @@ const SiteMasterForm = () => {
             </Box>
         );
     };
+
+    const renderWorkTypeCombobox = (targetKey, currentVal, onInputChange, inputHeight = '36px') =>
+        renderCreatableCombobox({
+            isOpen: activeWorkTypeKey === targetKey,
+            onOpen: () => setActiveWorkTypeKey(targetKey),
+            onClose: () => setActiveWorkTypeKey(null),
+            onToggle: () => setActiveWorkTypeKey(activeWorkTypeKey === targetKey ? null : targetKey),
+            options: availableWorkTypes,
+            currentVal,
+            onInputChange,
+            onSelectOrCreate: (val, isNew) => selectOrCreateWorkType(targetKey, val, isNew),
+            onDeleteOption: isSuperAdmin ? (val) => setPendingSiteOptionDelete({ category: 'workType', value: val }) : null,
+            placeholder: 'Type of work...',
+            emptyText: 'No work types yet — type to add one',
+            inputHeight,
+            fontSize: 'xs',
+            clearAriaLabel: 'Clear work type',
+            toggleAriaLabel: 'Toggle work types'
+        });
+
+    const renderContactDesigCombobox = (idx, currentVal) =>
+        renderCreatableCombobox({
+            isOpen: activeContactDesigIdx === idx,
+            onOpen: () => setActiveContactDesigIdx(idx),
+            onClose: () => setActiveContactDesigIdx(null),
+            onToggle: () => setActiveContactDesigIdx(activeContactDesigIdx === idx ? null : idx),
+            options: availableContactDesignations,
+            currentVal,
+            onInputChange: (val) => handleArrayChange(setContactPersons, idx, 'designation', val),
+            onSelectOrCreate: (val, isNew) => selectOrCreateContactDesig(idx, val, isNew),
+            onDeleteOption: isSuperAdmin ? (val) => setPendingSiteOptionDelete({ category: 'designation', value: val }) : null,
+            placeholder: 'Select or add designation...',
+            emptyText: 'No designations yet — type to add one',
+            inputHeight: '32px',
+            fontSize: 'sm',
+            clearAriaLabel: 'Clear designation',
+            toggleAriaLabel: 'Toggle designations'
+        });
 
     const handleChange = async (e) => {
         const { name, value } = e.target;
@@ -10525,6 +10869,9 @@ const SiteMasterForm = () => {
             setNextSiteId('');
             setShowClientDropdown(false);
             return;
+        }
+        if (quickClientId && String(clientObj._id) === String(quickClientId)) {
+            handleSelectQuickClient(null);
         }
         setFormData(prev => ({ ...prev, client: clientObj._id }));
         setClientSearchText(`${clientObj.clientId} - ${clientObj.clientName}`);
@@ -10685,8 +11032,18 @@ const SiteMasterForm = () => {
                         setCustomCreatedWorkTypes(prev => [...prev, wt]);
                     }
                 });
+                const newDesigsToKeep = cleanedContacts.map(cp => cp.designation).filter(Boolean);
+                newDesigsToKeep.forEach(d => {
+                    if (!availableContactDesignations.some(existing => existing.toLowerCase() === d.toLowerCase())) {
+                        setCustomCreatedContactDesigs(prev => [...prev, d]);
+                    }
+                });
                 setFormData({ client: '', siteName: '', workForAppley: '', siteAddress: '', siteLocation: '', status: 'Active' });
                 setActiveWorkTypeKey(null);
+                setActiveContactDesigIdx(null);
+                setQuickClientId('');
+                setQuickClientSearchText('');
+                setShowQuickClientDropdown(false);
                 setQuickSiteId('');
                 setQuickSiteSearchText('');
                 setShowQuickSiteDropdown(false);
@@ -10725,6 +11082,10 @@ const SiteMasterForm = () => {
             status: normalizeSiteStatus(s.status)
         });
         setActiveWorkTypeKey(null);
+        setActiveContactDesigIdx(null);
+        setQuickClientId('');
+        setQuickClientSearchText('');
+        setShowQuickClientDropdown(false);
         setQuickSiteId('');
         setQuickSiteSearchText('');
         setShowQuickSiteDropdown(false);
@@ -10855,6 +11216,10 @@ const SiteMasterForm = () => {
                                         setEditId('');
                                         setFormData({ client: '', siteName: '', workForAppley: '', siteAddress: '', siteLocation: '', status: 'Active' });
                                         setActiveWorkTypeKey(null);
+                                        setActiveContactDesigIdx(null);
+                                        setQuickClientId('');
+                                        setQuickClientSearchText('');
+                                        setShowQuickClientDropdown(false);
                                         setQuickSiteId('');
                                         setQuickSiteSearchText('');
                                         setShowQuickSiteDropdown(false);
@@ -10908,171 +11273,9 @@ const SiteMasterForm = () => {
                                 <TabPanel p={0}>
                                     <form onSubmit={handleSubmit} onKeyDown={(e) => { if (e.key === 'Enter') e.preventDefault(); }}>
                                         <VStack spacing={5} align="stretch">
-                                            {/* Top Existing Site Selection + Quotation No (Compact right-aligned boxes above Site section) */}
-                                            <Flex justify="flex-end" align="stretch" gap={3} direction={{ base: 'column', md: 'row' }} mb={-1}>
-                                                <Box w={{ base: 'full', md: '340px' }} maxW="full" bg="gray.50" px={3} py={2} borderRadius="md" border="1px solid" borderColor="gray.200">
-                                                    <FormControl minW={0} w="full">
-                                                        <Flex justify="space-between" align="center" mb={1} gap={2}>
-                                                            <FormLabel fontWeight="semibold" fontSize="11px" color="gray.600" textTransform="uppercase" letterSpacing="wide" mb={0}>
-                                                                Select Site
-                                                            </FormLabel>
-                                                            {selectedQuickSiteObj && (
-                                                                <Text fontSize="10px" fontWeight="semibold" color="gray.600" isTruncated>
-                                                                    {selectedQuickSiteObj.siteLocation ? 'Site Name + GPS filled' : 'Site Name filled'}
-                                                                </Text>
-                                                            )}
-                                                        </Flex>
-                                                        <Box ref={quickSiteDropdownRef} position="relative" w="full" minW={0} maxW="100%">
-                                                            <Flex
-                                                                align="center"
-                                                                w="full"
-                                                                minW={0}
-                                                                bg="white"
-                                                                border="1px solid"
-                                                                borderColor={showQuickSiteDropdown ? 'gray.600' : 'gray.300'}
-                                                                borderRadius="md"
-                                                                px={2.5}
-                                                                h="34px"
-                                                                boxShadow={showQuickSiteDropdown ? '0 0 0 1px #4A5568' : 'none'}
-                                                                transition="border-color 0.15s"
-                                                            >
-                                                                <Icon as={FaSearch} color="gray.400" mr={2} fontSize="xs" flexShrink={0} />
-                                                                <Input
-                                                                    variant="unstyled"
-                                                                    size="sm"
-                                                                    fontSize="xs"
-                                                                    flex={1}
-                                                                    minW={0}
-                                                                    placeholder="Select site by ID or name..."
-                                                                    value={
-                                                                        showQuickSiteDropdown
-                                                                            ? quickSiteSearchText
-                                                                            : (selectedQuickSiteObj
-                                                                                ? `${selectedQuickSiteObj.siteId ? selectedQuickSiteObj.siteId + ' - ' : ''}${selectedQuickSiteObj.siteName || ''}`
-                                                                                : quickSiteSearchText)
-                                                                    }
-                                                                    onFocus={(e) => {
-                                                                        setShowQuickSiteDropdown(true);
-                                                                        if (selectedQuickSiteObj) {
-                                                                            setQuickSiteSearchText(`${selectedQuickSiteObj.siteId ? selectedQuickSiteObj.siteId + ' - ' : ''}${selectedQuickSiteObj.siteName || ''}`);
-                                                                            setTimeout(() => e.target.select(), 0);
-                                                                        }
-                                                                    }}
-                                                                    onChange={(e) => {
-                                                                        setQuickSiteSearchText(e.target.value);
-                                                                        setShowQuickSiteDropdown(true);
-                                                                        if (!e.target.value.trim()) {
-                                                                            setQuickSiteId('');
-                                                                        }
-                                                                    }}
-                                                                    fontWeight={selectedQuickSiteObj ? 'semibold' : 'normal'}
-                                                                    color="gray.800"
-                                                                />
-                                                                {(quickSiteId || quickSiteSearchText) && (
-                                                                    <IconButton
-                                                                        aria-label="Clear selected site"
-                                                                        icon={<FaTimes />}
-                                                                        size="xs"
-                                                                        variant="ghost"
-                                                                        color="gray.400"
-                                                                        _hover={{ color: 'gray.700', bg: 'gray.100' }}
-                                                                        onClick={() => handleSelectQuickSite(null)}
-                                                                        mr={0.5}
-                                                                    />
-                                                                )}
-                                                                <IconButton
-                                                                    aria-label="Toggle site list"
-                                                                    icon={<FaChevronDown />}
-                                                                    size="xs"
-                                                                    variant="ghost"
-                                                                    color="gray.500"
-                                                                    _hover={{ bg: 'gray.100' }}
-                                                                    onClick={() => setShowQuickSiteDropdown(prev => !prev)}
-                                                                />
-                                                            </Flex>
-
-                                                        {showQuickSiteDropdown && (
-                                                            <Box
-                                                                position="absolute"
-                                                                top="calc(100% + 4px)"
-                                                                left={0}
-                                                                right={0}
-                                                                w="full"
-                                                                maxW="100%"
-                                                                zIndex={65}
-                                                                bg="white"
-                                                                borderRadius="md"
-                                                                boxShadow="lg"
-                                                                border="1px solid"
-                                                                borderColor="gray.300"
-                                                                overflow="hidden"
-                                                            >
-                                                                <Flex justify="space-between" align="center" px={3} py={1.5} bg="gray.50" borderBottom="1px solid" borderColor="gray.200">
-                                                                    <Text fontSize="11px" fontWeight="semibold" color="gray.600">
-                                                                        {filteredQuickSiteOptions.length} site{filteredQuickSiteOptions.length === 1 ? '' : 's'} available
-                                                                    </Text>
-                                                                    <Text fontSize="11px" color="gray.500">
-                                                                        Site ID • Site Name
-                                                                    </Text>
-                                                                </Flex>
-                                                                <VStack align="stretch" spacing={0} maxH="250px" overflowY="auto" overflowX="hidden">
-                                                                    {filteredQuickSiteOptions.length > 0 ? filteredQuickSiteOptions.map(s => {
-                                                                        const isSel = String(s._id) === String(quickSiteId);
-                                                                        return (
-                                                                            <Flex
-                                                                                key={s._id}
-                                                                                px={3}
-                                                                                py={2}
-                                                                                align="center"
-                                                                                justify="space-between"
-                                                                                gap={3}
-                                                                                cursor="pointer"
-                                                                                bg={isSel ? 'gray.100' : 'white'}
-                                                                                _hover={{ bg: 'gray.50' }}
-                                                                                borderBottom="1px solid"
-                                                                                borderColor="gray.100"
-                                                                                onMouseDown={(e) => {
-                                                                                    e.preventDefault();
-                                                                                    handleSelectQuickSite(s);
-                                                                                }}
-                                                                            >
-                                                                                <HStack spacing={2.5} minW={0} flex={1}>
-                                                                                    <Text
-                                                                                        fontSize="xs"
-                                                                                        fontWeight="semibold"
-                                                                                        fontFamily="mono"
-                                                                                        color="gray.700"
-                                                                                        bg="gray.100"
-                                                                                        border="1px solid"
-                                                                                        borderColor="gray.200"
-                                                                                        px={2}
-                                                                                        py={0.5}
-                                                                                        borderRadius="sm"
-                                                                                        flexShrink={0}
-                                                                                    >
-                                                                                        {s.siteId || '—'}
-                                                                                    </Text>
-                                                                                    <Text fontSize="sm" fontWeight={isSel ? 'semibold' : 'medium'} color="gray.800" wordBreak="break-word">
-                                                                                        {s.siteName}
-                                                                                    </Text>
-                                                                                </HStack>
-                                                                                {isSel && <Icon as={FaCheck} color="gray.700" fontSize="xs" flexShrink={0} />}
-                                                                            </Flex>
-                                                                        );
-                                                                    }) : (
-                                                                        <Box px={4} py={4} textAlign="center">
-                                                                            <Text fontSize="xs" color="gray.500">
-                                                                                No sites matching "{quickSiteSearchText}"
-                                                                            </Text>
-                                                                        </Box>
-                                                                    )}
-                                                                </VStack>
-                                                            </Box>
-                                                        )}
-                                                        </Box>
-                                                    </FormControl>
-                                                </Box>
-                                                <Box w={{ base: 'full', md: '240px' }} maxW="full" bg="gray.50" px={3} py={2} borderRadius="md" border="1px solid" borderColor="gray.200">
+                                            {/* Top Quotation No (left) + Copy From Client & Site (right) */}
+                                            <Flex justify="space-between" align="stretch" gap={3} direction={{ base: 'column', lg: 'row' }} mb={-1}>
+                                                <Box w={{ base: 'full', lg: '220px' }} maxW="full" bg="gray.50" px={3} py={2} borderRadius="md" border="1px solid" borderColor="gray.200">
                                                     <FormControl minW={0} w="full">
                                                         <FormLabel fontWeight="semibold" fontSize="11px" color="gray.600" textTransform="uppercase" letterSpacing="wide" mb={1}>
                                                             Quotation No
@@ -11093,6 +11296,343 @@ const SiteMasterForm = () => {
                                                         />
                                                     </FormControl>
                                                 </Box>
+                                                <Flex gap={3} direction={{ base: 'column', md: 'row' }} align="stretch" w={{ base: 'full', lg: 'auto' }}>
+                                                    <Box w={{ base: 'full', md: '270px' }} maxW="full" bg="gray.50" px={3} py={2} borderRadius="md" border="1px solid" borderColor="gray.200">
+                                                        <FormControl minW={0} w="full">
+                                                            <FormLabel fontWeight="semibold" fontSize="11px" color="gray.600" textTransform="uppercase" letterSpacing="wide" mb={1}>
+                                                                Copy From Client
+                                                            </FormLabel>
+                                                            <Box ref={quickClientDropdownRef} position="relative" w="full" minW={0} maxW="100%">
+                                                                <Flex
+                                                                    align="center"
+                                                                    w="full"
+                                                                    minW={0}
+                                                                    bg="white"
+                                                                    border="1px solid"
+                                                                    borderColor={showQuickClientDropdown ? 'gray.600' : 'gray.300'}
+                                                                    borderRadius="md"
+                                                                    px={2.5}
+                                                                    h="34px"
+                                                                    boxShadow={showQuickClientDropdown ? '0 0 0 1px #4A5568' : 'none'}
+                                                                    transition="border-color 0.15s"
+                                                                >
+                                                                    <Icon as={FaSearch} color="gray.400" mr={2} fontSize="xs" flexShrink={0} />
+                                                                    <Input
+                                                                        variant="unstyled"
+                                                                        size="sm"
+                                                                        fontSize="xs"
+                                                                        flex={1}
+                                                                        minW={0}
+                                                                        placeholder="Select client to view sites..."
+                                                                        value={
+                                                                            showQuickClientDropdown
+                                                                                ? quickClientSearchText
+                                                                                : (selectedQuickClientObj
+                                                                                    ? `${selectedQuickClientObj.clientId} - ${selectedQuickClientObj.clientName}`
+                                                                                    : quickClientSearchText)
+                                                                        }
+                                                                        onFocus={(e) => {
+                                                                            setShowQuickClientDropdown(true);
+                                                                            if (selectedQuickClientObj) {
+                                                                                setQuickClientSearchText(`${selectedQuickClientObj.clientId} - ${selectedQuickClientObj.clientName}`);
+                                                                                setTimeout(() => e.target.select(), 0);
+                                                                            }
+                                                                        }}
+                                                                        onChange={(e) => {
+                                                                            const val = e.target.value;
+                                                                            setQuickClientSearchText(val);
+                                                                            setShowQuickClientDropdown(true);
+                                                                            if (!val.trim()) {
+                                                                                handleSelectQuickClient(null);
+                                                                            }
+                                                                        }}
+                                                                        fontWeight={selectedQuickClientObj ? 'semibold' : 'normal'}
+                                                                        color="gray.800"
+                                                                    />
+                                                                    {(quickClientId || quickClientSearchText) && (
+                                                                        <IconButton
+                                                                            aria-label="Clear source client"
+                                                                            icon={<FaTimes />}
+                                                                            size="xs"
+                                                                            variant="ghost"
+                                                                            color="gray.400"
+                                                                            _hover={{ color: 'gray.700', bg: 'gray.100' }}
+                                                                            onClick={() => handleSelectQuickClient(null)}
+                                                                            mr={0.5}
+                                                                        />
+                                                                    )}
+                                                                    <IconButton
+                                                                        aria-label="Toggle source client list"
+                                                                        icon={<FaChevronDown />}
+                                                                        size="xs"
+                                                                        variant="ghost"
+                                                                        color="gray.500"
+                                                                        _hover={{ bg: 'gray.100' }}
+                                                                        onClick={() => setShowQuickClientDropdown(prev => !prev)}
+                                                                    />
+                                                                </Flex>
+
+                                                            {showQuickClientDropdown && (
+                                                                <Box
+                                                                    position="absolute"
+                                                                    top="calc(100% + 4px)"
+                                                                    left={0}
+                                                                    right={0}
+                                                                    w="full"
+                                                                    maxW="100%"
+                                                                    zIndex={66}
+                                                                    bg="white"
+                                                                    borderRadius="md"
+                                                                    boxShadow="lg"
+                                                                    border="1px solid"
+                                                                    borderColor="gray.300"
+                                                                    overflow="hidden"
+                                                                >
+                                                                    <Flex justify="space-between" align="center" px={3} py={1.5} bg="gray.50" borderBottom="1px solid" borderColor="gray.200">
+                                                                        <Text fontSize="11px" fontWeight="semibold" color="gray.600">
+                                                                            {filteredQuickClientOptions.length} client{filteredQuickClientOptions.length === 1 ? '' : 's'} with sites
+                                                                        </Text>
+                                                                        <Text fontSize="11px" color="gray.500">
+                                                                            ID • Client
+                                                                        </Text>
+                                                                    </Flex>
+                                                                    <VStack align="stretch" spacing={0} maxH="250px" overflowY="auto" overflowX="hidden">
+                                                                        {filteredQuickClientOptions.length > 0 ? filteredQuickClientOptions.map(c => {
+                                                                            const isSel = String(c._id) === String(quickClientId);
+                                                                            return (
+                                                                                <Flex
+                                                                                    key={c._id}
+                                                                                    px={3}
+                                                                                    py={2}
+                                                                                    align="center"
+                                                                                    justify="space-between"
+                                                                                    gap={2}
+                                                                                    cursor="pointer"
+                                                                                    bg={isSel ? 'gray.100' : 'white'}
+                                                                                    _hover={{ bg: 'gray.50' }}
+                                                                                    borderBottom="1px solid"
+                                                                                    borderColor="gray.100"
+                                                                                    onMouseDown={(e) => {
+                                                                                        e.preventDefault();
+                                                                                        handleSelectQuickClient(c);
+                                                                                    }}
+                                                                                >
+                                                                                    <HStack spacing={2} minW={0} flex={1}>
+                                                                                        <Text
+                                                                                            fontSize="xs"
+                                                                                            fontWeight="semibold"
+                                                                                            fontFamily="mono"
+                                                                                            color="gray.700"
+                                                                                            bg="gray.100"
+                                                                                            border="1px solid"
+                                                                                            borderColor="gray.200"
+                                                                                            px={2}
+                                                                                            py={0.5}
+                                                                                            borderRadius="sm"
+                                                                                            flexShrink={0}
+                                                                                        >
+                                                                                            {c.clientId}
+                                                                                        </Text>
+                                                                                        <Text fontSize="xs" fontWeight={isSel ? 'semibold' : 'medium'} color="gray.800" isTruncated>
+                                                                                            {c.clientName}
+                                                                                        </Text>
+                                                                                    </HStack>
+                                                                                    {isSel && <Icon as={FaCheck} color="gray.700" fontSize="xs" flexShrink={0} />}
+                                                                                </Flex>
+                                                                            );
+                                                                        }) : (
+                                                                            <Box px={4} py={4} textAlign="center">
+                                                                                <Text fontSize="xs" color="gray.500">
+                                                                                    {quickClientSearchText
+                                                                                        ? `No clients matching "${quickClientSearchText}"`
+                                                                                        : 'No clients with existing sites'}
+                                                                                </Text>
+                                                                            </Box>
+                                                                        )}
+                                                                    </VStack>
+                                                                </Box>
+                                                            )}
+                                                            </Box>
+                                                        </FormControl>
+                                                    </Box>
+                                                    <Box w={{ base: 'full', md: '290px' }} maxW="full" bg="gray.50" px={3} py={2} borderRadius="md" border="1px solid" borderColor="gray.200">
+                                                        <FormControl minW={0} w="full">
+                                                            <Flex justify="space-between" align="center" mb={1} gap={2}>
+                                                                <FormLabel fontWeight="semibold" fontSize="11px" color="gray.600" textTransform="uppercase" letterSpacing="wide" mb={0}>
+                                                                    Select Site
+                                                                </FormLabel>
+                                                                {!quickClientId ? (
+                                                                    <Text fontSize="10px" fontWeight="semibold" color="orange.600" isTruncated>
+                                                                        Select Client first
+                                                                    </Text>
+                                                                ) : selectedQuickSiteObj ? (
+                                                                    <Text fontSize="10px" fontWeight="semibold" color="gray.600" isTruncated>
+                                                                        {selectedQuickSiteObj.siteLocation ? 'Site Name + GPS filled' : 'Site Name filled'}
+                                                                    </Text>
+                                                                ) : null}
+                                                            </Flex>
+                                                            <Box ref={quickSiteDropdownRef} position="relative" w="full" minW={0} maxW="100%">
+                                                                <Flex
+                                                                    align="center"
+                                                                    w="full"
+                                                                    minW={0}
+                                                                    bg={quickClientId ? 'white' : 'gray.100'}
+                                                                    border="1px solid"
+                                                                    borderColor={showQuickSiteDropdown ? 'gray.600' : 'gray.300'}
+                                                                    borderRadius="md"
+                                                                    px={2.5}
+                                                                    h="34px"
+                                                                    boxShadow={showQuickSiteDropdown ? '0 0 0 1px #4A5568' : 'none'}
+                                                                    transition="border-color 0.15s"
+                                                                    opacity={quickClientId ? 1 : 0.8}
+                                                                >
+                                                                    <Icon as={FaSearch} color="gray.400" mr={2} fontSize="xs" flexShrink={0} />
+                                                                    <Input
+                                                                        variant="unstyled"
+                                                                        size="sm"
+                                                                        fontSize="xs"
+                                                                        flex={1}
+                                                                        minW={0}
+                                                                        isDisabled={!quickClientId}
+                                                                        cursor={!quickClientId ? 'not-allowed' : 'text'}
+                                                                        placeholder={quickClientId ? 'Select site by ID or name...' : 'Select client first...'}
+                                                                        value={
+                                                                            showQuickSiteDropdown
+                                                                                ? quickSiteSearchText
+                                                                                : (selectedQuickSiteObj
+                                                                                    ? `${selectedQuickSiteObj.siteId ? selectedQuickSiteObj.siteId + ' - ' : ''}${selectedQuickSiteObj.siteName || ''}`
+                                                                                    : quickSiteSearchText)
+                                                                        }
+                                                                        onFocus={(e) => {
+                                                                            if (!quickClientId) return;
+                                                                            setShowQuickSiteDropdown(true);
+                                                                            if (selectedQuickSiteObj) {
+                                                                                setQuickSiteSearchText(`${selectedQuickSiteObj.siteId ? selectedQuickSiteObj.siteId + ' - ' : ''}${selectedQuickSiteObj.siteName || ''}`);
+                                                                                setTimeout(() => e.target.select(), 0);
+                                                                            }
+                                                                        }}
+                                                                        onChange={(e) => {
+                                                                            if (!quickClientId) return;
+                                                                            setQuickSiteSearchText(e.target.value);
+                                                                            setShowQuickSiteDropdown(true);
+                                                                            if (!e.target.value.trim()) {
+                                                                                setQuickSiteId('');
+                                                                            }
+                                                                        }}
+                                                                        fontWeight={selectedQuickSiteObj ? 'semibold' : 'normal'}
+                                                                        color="gray.800"
+                                                                    />
+                                                                    {quickClientId && (quickSiteId || quickSiteSearchText) && (
+                                                                        <IconButton
+                                                                            aria-label="Clear selected site"
+                                                                            icon={<FaTimes />}
+                                                                            size="xs"
+                                                                            variant="ghost"
+                                                                            color="gray.400"
+                                                                            _hover={{ color: 'gray.700', bg: 'gray.100' }}
+                                                                            onClick={() => handleSelectQuickSite(null)}
+                                                                            mr={0.5}
+                                                                        />
+                                                                    )}
+                                                                    <IconButton
+                                                                        aria-label="Toggle site list"
+                                                                        icon={<FaChevronDown />}
+                                                                        size="xs"
+                                                                        variant="ghost"
+                                                                        color="gray.500"
+                                                                        _hover={{ bg: 'gray.100' }}
+                                                                        isDisabled={!quickClientId}
+                                                                        onClick={() => {
+                                                                            if (!quickClientId) return;
+                                                                            setShowQuickSiteDropdown(prev => !prev);
+                                                                        }}
+                                                                    />
+                                                                </Flex>
+
+                                                            {showQuickSiteDropdown && quickClientId && (
+                                                                <Box
+                                                                    position="absolute"
+                                                                    top="calc(100% + 4px)"
+                                                                    left={0}
+                                                                    right={0}
+                                                                    w="full"
+                                                                    maxW="100%"
+                                                                    zIndex={65}
+                                                                    bg="white"
+                                                                    borderRadius="md"
+                                                                    boxShadow="lg"
+                                                                    border="1px solid"
+                                                                    borderColor="gray.300"
+                                                                    overflow="hidden"
+                                                                >
+                                                                    <Flex justify="space-between" align="center" px={3} py={1.5} bg="gray.50" borderBottom="1px solid" borderColor="gray.200">
+                                                                        <Text fontSize="11px" fontWeight="semibold" color="gray.600">
+                                                                            {filteredQuickSiteOptions.length} site{filteredQuickSiteOptions.length === 1 ? '' : 's'} for client
+                                                                        </Text>
+                                                                        <Text fontSize="11px" color="gray.500">
+                                                                            Site ID • Site Name
+                                                                        </Text>
+                                                                    </Flex>
+                                                                    <VStack align="stretch" spacing={0} maxH="250px" overflowY="auto" overflowX="hidden">
+                                                                        {filteredQuickSiteOptions.length > 0 ? filteredQuickSiteOptions.map(s => {
+                                                                            const isSel = String(s._id) === String(quickSiteId);
+                                                                            return (
+                                                                                <Flex
+                                                                                    key={s._id}
+                                                                                    px={3}
+                                                                                    py={2}
+                                                                                    align="center"
+                                                                                    justify="space-between"
+                                                                                    gap={3}
+                                                                                    cursor="pointer"
+                                                                                    bg={isSel ? 'gray.100' : 'white'}
+                                                                                    _hover={{ bg: 'gray.50' }}
+                                                                                    borderBottom="1px solid"
+                                                                                    borderColor="gray.100"
+                                                                                    onMouseDown={(e) => {
+                                                                                        e.preventDefault();
+                                                                                        handleSelectQuickSite(s);
+                                                                                    }}
+                                                                                >
+                                                                                    <HStack spacing={2.5} minW={0} flex={1}>
+                                                                                        <Text
+                                                                                            fontSize="xs"
+                                                                                            fontWeight="semibold"
+                                                                                            fontFamily="mono"
+                                                                                            color="gray.700"
+                                                                                            bg="gray.100"
+                                                                                            border="1px solid"
+                                                                                            borderColor="gray.200"
+                                                                                            px={2}
+                                                                                            py={0.5}
+                                                                                            borderRadius="sm"
+                                                                                            flexShrink={0}
+                                                                                        >
+                                                                                            {s.siteId || '—'}
+                                                                                        </Text>
+                                                                                        <Text fontSize="sm" fontWeight={isSel ? 'semibold' : 'medium'} color="gray.800" wordBreak="break-word">
+                                                                                            {s.siteName}
+                                                                                        </Text>
+                                                                                    </HStack>
+                                                                                    {isSel && <Icon as={FaCheck} color="gray.700" fontSize="xs" flexShrink={0} />}
+                                                                                </Flex>
+                                                                            );
+                                                                        }) : (
+                                                                            <Box px={4} py={4} textAlign="center">
+                                                                                <Text fontSize="xs" color="gray.500">
+                                                                                    {quickSiteSearchText
+                                                                                        ? `No sites matching "${quickSiteSearchText}" for this client`
+                                                                                        : 'No existing sites found for this client'}
+                                                                                </Text>
+                                                                            </Box>
+                                                                        )}
+                                                                    </VStack>
+                                                                </Box>
+                                                            )}
+                                                            </Box>
+                                                        </FormControl>
+                                                    </Box>
+                                                </Flex>
                                             </Flex>
 
                                             <SimpleGrid columns={{ base: 1, md: 2 }} spacing={6}>
@@ -11545,7 +12085,7 @@ const SiteMasterForm = () => {
                                                 </Box>
                                             </Box>
 
-                                            <Box bg="gray.50" p={4} borderRadius="lg" border="1px solid" borderColor="gray.200">
+                                            <Box ref={contactPersonsSectionRef} bg="gray.50" p={4} borderRadius="lg" border="1px solid" borderColor="gray.200">
                                                 <Flex justify="space-between" align="center" mb={3} gap={2}>
                                                     <Heading size="xs" color="gray.700" textTransform="uppercase" letterSpacing="wide">
                                                         Site Contact Persons
@@ -11559,7 +12099,7 @@ const SiteMasterForm = () => {
                                                         <HStack key={idx} bg="white" p={2} borderRadius="md" gap={2} border="1px solid" borderColor="gray.200" align="center">
                                                             <SimpleGrid columns={{ base: 1, md: 3 }} spacing={2.5} flex={1}>
                                                                 <Input size="sm" borderRadius="md" borderColor="gray.300" placeholder="Full Name" value={cp.name || ''} onChange={(e) => handleArrayChange(setContactPersons, idx, 'name', e.target.value)} />
-                                                                <Input size="sm" borderRadius="md" borderColor="gray.300" placeholder="Designation (e.g. Site Engineer)" value={cp.designation || ''} onChange={(e) => handleArrayChange(setContactPersons, idx, 'designation', e.target.value)} />
+                                                                {renderContactDesigCombobox(idx, cp.designation || '')}
                                                                 <Input size="sm" borderRadius="md" borderColor="gray.300" placeholder="Phone Number" value={cp.phone || ''} onChange={(e) => handleArrayChange(setContactPersons, idx, 'phone', e.target.value)} />
                                                             </SimpleGrid>
                                                             <IconButton
@@ -12285,6 +12825,13 @@ const SiteMasterForm = () => {
             </ModalFooter>
         </ModalContent>
     </Modal>
+
+    <MasterOptionDeleteModal
+        pending={pendingSiteOptionDelete}
+        isDeleting={isDeletingSiteOption}
+        onClose={() => setPendingSiteOptionDelete(null)}
+        onConfirm={handleConfirmDeleteSiteOption}
+    />
 </Box>
 );
 };
