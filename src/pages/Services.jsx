@@ -10205,6 +10205,20 @@ const SiteMasterForm = () => {
     const [filterStatus, setFilterStatus] = useState('');
     const [editId, setEditId] = useState('');
     const [viewSite, setViewSite] = useState(null);
+    const [activeSiteViewTab, setActiveSiteViewTab] = useState('site_details');
+    const [selectedSiteDocPreview, setSelectedSiteDocPreview] = useState(null);
+
+    const openSiteViewModal = (siteObj) => {
+        setViewSite(siteObj);
+        setActiveSiteViewTab('site_details');
+        setSelectedSiteDocPreview(null);
+    };
+
+    const closeSiteViewModal = () => {
+        setViewSite(null);
+        setActiveSiteViewTab('site_details');
+        setSelectedSiteDocPreview(null);
+    };
     const [searchQuery, setSearchQuery] = useState('');
     const [tableSearch, setTableSearch] = useState('');
     const [viewMode, setViewMode] = useState(() => typeof window !== 'undefined' && window.innerWidth < 768 ? 'card' : 'table');
@@ -11138,27 +11152,67 @@ const SiteMasterForm = () => {
         }
     };
 
-    const filteredSites = allSites.filter(s => {
-        const q = tableSearch.toLowerCase();
-        const sStatus = normalizeSiteStatus(s.status);
-        const matchesTableSearch = 
-            !tableSearch ||
-            s.siteName?.toLowerCase().includes(q) ||
-            s.siteId?.toLowerCase().includes(q) ||
-            s.workForAppley?.toLowerCase().includes(q) ||
-            s.siteAddress?.toLowerCase().includes(q) ||
-            s.client?.clientName?.toLowerCase().includes(q) ||
-            sStatus.toLowerCase().includes(q);
+    const getSiteClientIdStr = (s) => {
+        const directId = String(s?.client?.clientId || '').trim();
+        if (directId) return directId;
+        const cid = String(s?.client?._id || s?.client || '').trim();
+        if (!cid) return '';
+        const matched = clients.find(c => String(c._id) === cid);
+        return String(matched?.clientId || '').trim();
+    };
 
-        if (filterClientId) {
-            const cId = s.client?._id || s.client;
-            if (cId !== filterClientId) return false;
-        }
-        if (filterStatus) {
-            if (sStatus !== filterStatus) return false;
-        }
-        return matchesTableSearch;
-    });
+    const validSitesWithClient = useMemo(() => {
+        return allSites.filter(s => {
+            const clientIdStr = getSiteClientIdStr(s);
+            if (!clientIdStr) return false;
+            if (clients.length > 0) {
+                const cid = String(s?.client?._id || s?.client || '').trim();
+                return Boolean(cid && clients.some(c => String(c._id) === cid));
+            }
+            return true;
+        });
+    }, [allSites, clients]);
+
+    const filteredSites = useMemo(() => {
+        const q = tableSearch.toLowerCase();
+        const matches = validSitesWithClient.filter(s => {
+            const sStatus = normalizeSiteStatus(s.status);
+            const clientIdStr = getSiteClientIdStr(s);
+            const matchesTableSearch =
+                !tableSearch ||
+                s.siteName?.toLowerCase().includes(q) ||
+                s.siteId?.toLowerCase().includes(q) ||
+                s.workForAppley?.toLowerCase().includes(q) ||
+                s.siteAddress?.toLowerCase().includes(q) ||
+                clientIdStr.toLowerCase().includes(q) ||
+                s.client?.clientName?.toLowerCase().includes(q) ||
+                sStatus.toLowerCase().includes(q);
+
+            if (filterClientId) {
+                const cId = String(s.client?._id || s.client || '');
+                if (cId !== String(filterClientId)) return false;
+            }
+            if (filterStatus) {
+                if (sStatus !== filterStatus) return false;
+            }
+            return matchesTableSearch;
+        });
+
+        return [...matches].sort((a, b) => {
+            const aClientId = getSiteClientIdStr(a);
+            const bClientId = getSiteClientIdStr(b);
+            const clientCmp = aClientId.localeCompare(bClientId, undefined, { numeric: true, sensitivity: 'base' });
+            if (clientCmp !== 0) return clientCmp;
+
+            const aSiteId = String(a.siteId || '').trim();
+            const bSiteId = String(b.siteId || '').trim();
+            if (Boolean(aSiteId) !== Boolean(bSiteId)) return aSiteId ? -1 : 1;
+            const siteCmp = aSiteId.localeCompare(bSiteId, undefined, { numeric: true, sensitivity: 'base' });
+            if (siteCmp !== 0) return siteCmp;
+
+            return String(a.siteName || '').localeCompare(String(b.siteName || ''), undefined, { sensitivity: 'base' });
+        });
+    }, [validSitesWithClient, clients, tableSearch, filterClientId, filterStatus]);
 
     useEffect(() => { fetchInitial(); }, []);
 
@@ -11265,7 +11319,7 @@ const SiteMasterForm = () => {
                                     {editId ? '✏️ Edit Form' : '📋 Register Form'}
                                 </Tab>
                                 <Tab fontWeight="bold" fontSize="sm" borderRadius="xl" px={{ base: 4, md: 6 }} py={2.5} _selected={{ color: 'white', bg: 'teal.600', shadow: 'md' }}>
-                                    📍 View Sites ({allSites.length})
+                                    📍 View Sites ({validSitesWithClient.length})
                                 </Tab>
                             </TabList>
 
@@ -12409,69 +12463,74 @@ const SiteMasterForm = () => {
                                                 value={filterStatus}
                                                 onChange={(e) => setFilterStatus(e.target.value)}
                                             >
-                                                <option value="">All Status ({allSites.length})</option>
-                                                <option value="Active">Active ({allSites.filter(s => normalizeSiteStatus(s.status) === 'Active').length})</option>
-                                                <option value="Deactive">Deactive ({allSites.filter(s => normalizeSiteStatus(s.status) === 'Deactive').length})</option>
+                                                <option value="">All Status ({validSitesWithClient.length})</option>
+                                                <option value="Active">Active ({validSitesWithClient.filter(s => normalizeSiteStatus(s.status) === 'Active').length})</option>
+                                                <option value="Deactive">Deactive ({validSitesWithClient.filter(s => normalizeSiteStatus(s.status) === 'Deactive').length})</option>
                                             </Select>
                                         </HStack>
 
                                         {viewMode === 'table' ? (
-                                            <Box overflow="hidden" w="full" bg="white" borderRadius="2xl" boxShadow="sm" border="1px solid" borderColor="gray.200">
+                                            <Box overflow="hidden" w="full" bg="white" borderRadius="xl" boxShadow="sm" border="1px solid" borderColor="gray.200">
                                                 <TableContainer overflowX="auto" sx={{ WebkitOverflowScrolling: 'touch' }}>
                                                     <Table variant="simple" size="sm">
                                                         <Thead bg="gray.50">
                                                             <Tr>
-                                                                <Th fontSize="10px" fontWeight="black" color="gray.600">SITE NAME</Th>
-                                                                <Th fontSize="10px" fontWeight="black" color="gray.600">TYPE OF WORK</Th>
-                                                                <Th fontSize="10px" fontWeight="black" color="gray.600">CLIENT</Th>
-                                                                <Th fontSize="10px" fontWeight="black" color="gray.600">LEDGERS (AMT)</Th>
-                                                                <Th fontSize="10px" fontWeight="black" color="gray.600">STATUS</Th>
-                                                                <Th fontSize="10px" fontWeight="black" color="gray.600">CONTACT(S)</Th>
-                                                                <Th fontSize="10px" fontWeight="black" color="gray.600" textAlign="center">ACTIONS</Th>
+                                                                <Th fontSize="10px" fontWeight="bold" color="gray.600" w="60px" textAlign="center">SR. NO</Th>
+                                                                <Th fontSize="10px" fontWeight="bold" color="gray.600">CLIENT ID - NAME</Th>
+                                                                <Th fontSize="10px" fontWeight="bold" color="gray.600">SITE ID - NAME</Th>
+                                                                <Th fontSize="10px" fontWeight="bold" color="gray.600">SITE ADDRESS</Th>
+                                                                <Th fontSize="10px" fontWeight="bold" color="gray.600">STATUS</Th>
+                                                                <Th fontSize="10px" fontWeight="bold" color="gray.600" textAlign="center">ACTIONS</Th>
                                                             </Tr>
                                                         </Thead>
                                                         <Tbody>
-                                                            {filteredSites.map((s, idx) => (
-                                                                <Tr key={s._id} bg={idx % 2 === 0 ? "white" : "gray.50"} _hover={{ bg: "teal.50" }} transition="background 0.2s">
-                                                                    <Td fontWeight="bold" color="teal.700" fontSize="xs">{s.siteName}</Td>
-                                                                    <Td fontSize="xs" color="gray.700">{s.workForAppley || '—'}</Td>
-                                                                    <Td fontSize="xs" color="gray.700">{s.client?.clientName || '—'}</Td>
-                                                                    <Td>
-                                                                        <VStack align="start" spacing={1}>
-                                                                            {s.ledgerItems?.filter(li => li.ledger && li.amount).map((li, i) => (
-                                                                                <Badge key={i} colorScheme="teal" variant="subtle" fontSize="9px">
-                                                                                    {li.ledger} (₹{li.amount?.toLocaleString()})
-                                                                                </Badge>
-                                                                            ))}
-                                                                            {(!s.ledgerItems || s.ledgerItems.filter(li => li.ledger && li.amount).length === 0) && <Text fontSize="10px" color="gray.400">—</Text>}
-                                                                        </VStack>
-                                                                    </Td>
-                                                                    <Td>
-                                                                        <Badge colorScheme={normalizeSiteStatus(s.status) === 'Active' ? 'green' : 'red'} variant="subtle" borderRadius="full" px={2} fontSize="9px">
-                                                                            {normalizeSiteStatus(s.status).toUpperCase()}
-                                                                        </Badge>
-                                                                    </Td>
-                                                                    <Td>
-                                                                        <VStack align="start" spacing={0.5}>
-                                                                            {s.contactPersons?.slice(0, 1).map((cp, i) => (
-                                                                                <Box key={i}>
-                                                                                    <Text fontSize="xs" fontWeight="bold">
-                                                                                        {cp.name}{cp.designation ? ` (${cp.designation})` : ''} • {cp.phone}
-                                                                                    </Text>
-                                                                                </Box>
-                                                                            ))}
-                                                                            {s.contactPersons?.length > 1 && <Text fontSize="10px" color="gray.500">+{s.contactPersons.length - 1} more</Text>}
-                                                                        </VStack>
-                                                                    </Td>
-                                                                    <Td textAlign="center">
-                                                                        <HStack justify="center" spacing={1.5}>
-                                                                            <IconButton aria-label="View" size="xs" colorScheme="teal" variant="solid" borderRadius="lg" icon={<Icon as={FaEye} />} onClick={() => setViewSite(s)} />
-                                                                            <IconButton aria-label="Edit" size="xs" colorScheme="blue" variant="solid" borderRadius="lg" icon={<Icon as={FaEdit} />} onClick={() => handleEditSite(s)} />
-                                                                            <IconButton aria-label="Delete" size="xs" colorScheme="red" variant="ghost" borderRadius="lg" icon={<Icon as={FaTrash} />} onClick={() => handleDeleteSite(s._id)} />
-                                                                        </HStack>
-                                                                    </Td>
-                                                                </Tr>
-                                                            ))}
+                                                            {filteredSites.map((s, idx) => {
+                                                                const clientDisplay = s.client?.clientId
+                                                                    ? `${s.client.clientId} - ${s.client.clientName || ''}`
+                                                                    : (s.client?.clientName || '—');
+                                                                const siteDisplay = s.siteId
+                                                                    ? `${s.siteId} - ${s.siteName || ''}`
+                                                                    : (s.siteName || '—');
+                                                                const statusText = normalizeSiteStatus(s.status);
+                                                                return (
+                                                                    <Tr key={s._id} bg={idx % 2 === 0 ? "white" : "gray.50"} _hover={{ bg: "gray.100" }} transition="background 0.15s">
+                                                                        <Td fontSize="xs" fontWeight="semibold" color="gray.600" textAlign="center">{idx + 1}</Td>
+                                                                        <Td fontSize="xs" color="gray.800" fontWeight="semibold">
+                                                                            {s.client?.clientId ? (
+                                                                                <>
+                                                                                    <Text as="span" fontFamily="mono" fontWeight="bold" color="gray.800">{s.client.clientId}</Text>
+                                                                                    <Text as="span" color="gray.500"> - </Text>
+                                                                                    <Text as="span">{s.client?.clientName || '—'}</Text>
+                                                                                </>
+                                                                            ) : clientDisplay}
+                                                                        </Td>
+                                                                        <Td fontSize="xs" color="gray.800" fontWeight="bold">
+                                                                            {s.siteId ? (
+                                                                                <>
+                                                                                    <Text as="span" fontFamily="mono" color="teal.700">{s.siteId}</Text>
+                                                                                    <Text as="span" color="gray.500"> - </Text>
+                                                                                    <Text as="span">{s.siteName}</Text>
+                                                                                </>
+                                                                            ) : siteDisplay}
+                                                                        </Td>
+                                                                        <Td fontSize="xs" color="gray.700" maxW="280px" whiteSpace="normal">
+                                                                            {s.siteAddress || '—'}
+                                                                        </Td>
+                                                                        <Td>
+                                                                            <Badge colorScheme={statusText === 'Active' ? 'green' : 'red'} variant="subtle" borderRadius="full" px={2} fontSize="9px">
+                                                                                {statusText.toUpperCase()}
+                                                                            </Badge>
+                                                                        </Td>
+                                                                        <Td textAlign="center">
+                                                                            <HStack justify="center" spacing={1.5}>
+                                                                                <IconButton aria-label="View" size="xs" colorScheme="teal" variant="solid" borderRadius="md" icon={<Icon as={FaEye} />} onClick={() => openSiteViewModal(s)} />
+                                                                                <IconButton aria-label="Edit" size="xs" colorScheme="blue" variant="solid" borderRadius="md" icon={<Icon as={FaEdit} />} onClick={() => handleEditSite(s)} />
+                                                                                <IconButton aria-label="Delete" size="xs" colorScheme="red" variant="ghost" borderRadius="md" icon={<Icon as={FaTrash} />} onClick={() => handleDeleteSite(s._id)} />
+                                                                            </HStack>
+                                                                        </Td>
+                                                                    </Tr>
+                                                                );
+                                                            })}
                                                         </Tbody>
                                                     </Table>
                                                 </TableContainer>
@@ -12510,7 +12569,7 @@ const SiteMasterForm = () => {
                                                     </Box>
 
                                                     <HStack spacing={2} pt={2} borderTop="1px solid" borderColor="gray.100">
-                                                        <Button flex={1} size="xs" colorScheme="teal" variant="solid" borderRadius="lg" leftIcon={<Icon as={FaEye} />} onClick={() => setViewSite(s)}>View</Button>
+                                                        <Button flex={1} size="xs" colorScheme="teal" variant="solid" borderRadius="lg" leftIcon={<Icon as={FaEye} />} onClick={() => openSiteViewModal(s)}>View</Button>
                                                         <Button flex={1} size="xs" colorScheme="blue" variant="solid" borderRadius="lg" leftIcon={<Icon as={FaEdit} />} onClick={() => handleEditSite(s)}>Edit</Button>
                                                         <IconButton aria-label="Delete" size="xs" colorScheme="red" variant="ghost" borderRadius="lg" icon={<Icon as={FaTrash} />} onClick={() => handleDeleteSite(s._id)} />
                                                     </HStack>
@@ -12536,173 +12595,607 @@ const SiteMasterForm = () => {
         </Card>
     </Container>
 
-    {/* Standardized Site View Modal */}
-    <Modal isOpen={!!viewSite} onClose={() => setViewSite(null)} size="3xl" isCentered motionPreset="slideInBottom">
-        <ModalOverlay backdropFilter="blur(8px) grayscale(40%)" bg="blackAlpha.600" />
-        <ModalContent borderRadius="3xl" overflow="hidden" boxShadow="2xl" border="1px solid" borderColor="whiteAlpha.300" m={{ base: 3, md: 6 }}>
-            <ModalHeader p={0}>
-                <Box bgGradient="linear(to-r, teal.800, teal.600)" p={{ base: 4, md: 6 }} color="white">
-                    <HStack justify="space-between">
-                        <HStack spacing={3}>
-                            <Icon as={FaMapMarkerAlt} w={7} h={7} />
-                            <VStack align="start" spacing={0}>
-                                <HStack spacing={2} align="center">
-                                    <Heading size="md">{viewSite?.siteName}</Heading>
+    {/* Standardized Desktop Site View Modal */}
+    <Modal isOpen={!!viewSite} onClose={closeSiteViewModal} isCentered scrollBehavior="inside">
+        <ModalOverlay bg="blackAlpha.600" />
+        <ModalContent
+            borderRadius="xl"
+            overflow="hidden"
+            boxShadow="2xl"
+            border="1px solid"
+            borderColor="gray.300"
+            w={{ base: '95vw', lg: '1080px' }}
+            maxW="95vw"
+            h={{ base: '88vh', md: '84vh' }}
+            maxH="90vh"
+            mx="auto"
+            my={4}
+            display="flex"
+            flexDirection="column"
+        >
+            <ModalHeader p={0} flexShrink={0}>
+                {/* ── Top Slate Header Banner (Clean Desktop Layout) ── */}
+                <Box bg="#1E293B" px={{ base: 4, md: 6 }} py={{ base: 4, md: 5 }} color="white" borderBottom="1px solid" borderColor="gray.700">
+                    <Flex justify="space-between" align="flex-start" gap={4}>
+                        <HStack spacing={4} align="center" flex={1} minW={0}>
+                            <Center
+                                w="54px"
+                                h="54px"
+                                bg="whiteAlpha.200"
+                                color="white"
+                                borderRadius="lg"
+                                border="1.5px solid"
+                                borderColor="whiteAlpha.400"
+                                flexShrink={0}
+                            >
+                                <Icon as={FaMapMarkerAlt} w={6} h={6} />
+                            </Center>
+                            <VStack align="start" spacing={2} flex={1} minW={0}>
+                                <HStack spacing={2.5} wrap="wrap" align="center">
+                                    <Heading size="md" fontWeight="700" color="white" letterSpacing="0.2px">
+                                        {viewSite?.siteName || '—'}
+                                    </Heading>
+                                    {viewSite?.siteId && (
+                                        <Badge
+                                            bg="whiteAlpha.200"
+                                            color="white"
+                                            border="1px solid"
+                                            borderColor="whiteAlpha.300"
+                                            fontSize="11px"
+                                            px={2.5}
+                                            py={0.5}
+                                            borderRadius="md"
+                                            fontFamily="mono"
+                                            fontWeight="700"
+                                        >
+                                            SITE ID: {viewSite.siteId}
+                                        </Badge>
+                                    )}
                                     <Badge
-                                        colorScheme={normalizeSiteStatus(viewSite?.status) === 'Active' ? 'green' : 'red'}
-                                        borderRadius="full"
-                                        px={2}
+                                        bg={normalizeSiteStatus(viewSite?.status) === 'Active' ? 'green.600' : 'red.600'}
+                                        color="white"
                                         fontSize="10px"
+                                        px={2}
+                                        py={0.5}
+                                        borderRadius="md"
+                                        fontWeight="700"
                                     >
                                         {normalizeSiteStatus(viewSite?.status).toUpperCase()}
                                     </Badge>
                                 </HStack>
-                                <Text fontSize="xs" opacity={0.85}>{viewSite?.client?.clientName} • Project Site</Text>
-                            </VStack>
-                        </HStack>
-                        <ModalCloseButton position="static" borderRadius="full" />
-                    </HStack>
-                </Box>
-            </ModalHeader>
-            <ModalBody p={{ base: 4, md: 8 }}>
-                {viewSite && (
-                    <SimpleGrid columns={{ base: 1, md: 2 }} spacing={6}>
-                        <VStack align="start" spacing={5}>
-                            <Box w="full" bg="teal.50" p={4} borderRadius="2xl" border="1px solid" borderColor="teal.100">
-                                <Text fontSize="10px" fontWeight="black" color="teal.600" textTransform="uppercase" mb={2}>Site Information</Text>
-                                <VStack align="start" spacing={2}>
-                                    <Box>
-                                        <Text fontSize="9px" color="teal.600" fontWeight="bold">STATUS</Text>
-                                        <Badge
-                                            colorScheme={normalizeSiteStatus(viewSite.status) === 'Active' ? 'green' : 'red'}
-                                            variant="subtle"
-                                            borderRadius="full"
-                                            px={2}
-                                            fontSize="10px"
-                                        >
-                                            {normalizeSiteStatus(viewSite.status).toUpperCase()}
-                                        </Badge>
-                                    </Box>
 
-                                    <Box>
-                                        <Text fontSize="9px" color="teal.600" fontWeight="bold">ADDRESS</Text>
-                                        <Text fontSize="xs" color="gray.800">{viewSite.siteAddress || 'N/A'}</Text>
-                                    </Box>
-                                    {viewSite.workForAppley && (
-                                        <Box>
-                                            <Text fontSize="9px" color="teal.600" fontWeight="bold">TYPE OF WORK</Text>
-                                            <Text fontSize="xs" fontWeight="600" color="gray.800">{viewSite.workForAppley}</Text>
-                                        </Box>
-                                    )}
-                                    <Box>
-                                        <Text fontSize="9px" color="teal.600" fontWeight="bold">GPS / LOCATION</Text>
-                                        {viewSite.siteLocation ? (
-                                            <Button
-                                                as="a"
-                                                target="_blank"
-                                                href={viewSite.siteLocation.startsWith('http') ? viewSite.siteLocation : `https://www.google.com/maps?q=${viewSite.siteLocation}`}
-                                                size="xs"
-                                                colorScheme="blue"
-                                                variant="link"
-                                                leftIcon={<Icon as={FaMapMarkedAlt} />}
-                                            >
-                                                View on Google Maps
-                                            </Button>
-                                        ) : <Text fontSize="xs" color="gray.500">N/A</Text>}
-                                    </Box>
-                                </VStack>
-                            </Box>
-
-                            <Box w="full" bg="orange.50" p={4} borderRadius="2xl" border="1px solid" borderColor="orange.100">
-                                <Text fontSize="10px" fontWeight="black" color="orange.600" textTransform="uppercase" mb={2}>Ledgers & Budget</Text>
-                                <VStack align="stretch" spacing={2}>
-                                    {viewSite.ledgerItems?.filter(li => li.ledger && (li.amount !== '' && li.amount !== null && li.amount !== undefined)).map((li, idx) => (
-                                        <HStack key={idx} justify="space-between" borderBottom="1px dashed" borderColor="orange.200" pb={1}>
-                                            <Text fontSize="xs" color="gray.700">
-                                                {li.workType ? `${li.workType} • ` : ''}{li.ledger}{li.shortName ? ` (${li.shortName})` : ''}
-                                            </Text>
-                                            <Text fontSize="xs" fontWeight="bold">₹{Number(li.amount || 0).toLocaleString()}</Text>
-                                        </HStack>
-                                    ))}
-                                    <HStack justify="space-between" pt={1}>
-                                        <Text fontSize="xs" fontWeight="black">TOTAL BUDGET</Text>
-                                        <Text fontSize="sm" fontWeight="black" color="orange.700">
-                                            ₹{viewSite.ledgerItems?.filter(li => li.ledger && li.amount).reduce((sum, li) => sum + (li.amount || 0), 0).toLocaleString()}
+                                <Flex wrap="wrap" align="center" gap={2} fontSize="xs">
+                                    <HStack
+                                        spacing={1.5}
+                                        bg="whiteAlpha.150"
+                                        px={2.5}
+                                        py={1}
+                                        borderRadius="md"
+                                        border="1px solid"
+                                        borderColor="whiteAlpha.200"
+                                    >
+                                        <Icon as={FaBuilding} fontSize="11px" color="gray.300" />
+                                        <Text color="gray.300" fontSize="11px">Client:</Text>
+                                        <Text fontWeight="600" color="white">
+                                            {viewSite?.client?.clientId ? `${viewSite.client.clientId} - ` : ''}{viewSite?.client?.clientName || '—'}
                                         </Text>
                                     </HStack>
-                                </VStack>
-                            </Box>
-                        </VStack>
 
-                        <VStack align="start" spacing={5}>
-                            <Box w="full" bg="purple.50" p={4} borderRadius="2xl" border="1px solid" borderColor="purple.100">
-                                <Text fontSize="10px" fontWeight="black" color="purple.600" textTransform="uppercase" mb={2}>On-Site Contacts</Text>
-                                <VStack align="stretch" spacing={2}>
-                                    {viewSite.contactPersons?.map((cp, i) => (
-                                        <HStack key={i} p={2.5} bg="white" borderRadius="xl" justify="space-between" border="1px solid" borderColor="purple.100">
-                                            <Box>
-                                                <HStack spacing={2} wrap="wrap">
-                                                    <Text fontSize="xs" fontWeight="bold" color="gray.800">{cp.name}</Text>
-                                                    {cp.designation && (
-                                                        <Badge colorScheme="purple" variant="subtle" fontSize="9px" borderRadius="md" px={1.5}>
-                                                            {cp.designation}
-                                                        </Badge>
-                                                    )}
-                                                </HStack>
-                                                <Text fontSize="xs" color="blue.600">{cp.phone}</Text>
-                                            </Box>
-                                            {cp.phone && (
-                                                <IconButton as="a" href={`tel:${cp.phone}`} icon={<FaPhoneAlt />} size="xs" borderRadius="full" colorScheme="purple" variant="ghost" />
-                                            )}
+                                    {viewSite?.siteLocation && (
+                                        <HStack
+                                            spacing={1.5}
+                                            bg="whiteAlpha.150"
+                                            px={2.5}
+                                            py={1}
+                                            borderRadius="md"
+                                            border="1px solid"
+                                            borderColor="whiteAlpha.200"
+                                        >
+                                            <Icon as={FaMapMarkedAlt} fontSize="11px" color="gray.300" />
+                                            <Text color="gray.200" fontFamily="mono" fontSize="11px" isTruncated maxW="240px">
+                                                {viewSite.siteLocation}
+                                            </Text>
                                         </HStack>
-                                    ))}
-                                    {(!viewSite.contactPersons || viewSite.contactPersons.length === 0) && (
-                                        <Text fontSize="xs" color="gray.400" fontStyle="italic">No contacts listed.</Text>
+                                    )}
+                                </Flex>
+                            </VStack>
+                        </HStack>
+
+                        <ModalCloseButton
+                            position="static"
+                            borderRadius="md"
+                            bg="whiteAlpha.200"
+                            color="white"
+                            _hover={{ bg: 'whiteAlpha.300' }}
+                        />
+                    </Flex>
+                </Box>
+
+                {/* ── Below Header: 4 Navigation Buttons (Neutral Desktop Bar) ── */}
+                <Box px={{ base: 3, md: 5 }} py={2.5} bg="gray.50" borderBottom="1px solid" borderColor="gray.200">
+                    <SimpleGrid columns={{ base: 1, sm: 2, md: 4 }} spacing={2}>
+                        {[
+                            { id: 'site_details', num: '1', label: 'Site Details & Type of Work', icon: FaMapMarkerAlt },
+                            { id: 'ledger_amount', num: '2', label: 'Ledger & Amount', icon: FaMoneyBillWave },
+                            { id: 'contact_persons', num: '3', label: 'Contact Person Details', icon: FaPhoneAlt },
+                            { id: 'site_documents', num: '4', label: 'Site Documents', icon: FaFileAlt },
+                        ].map((btn) => {
+                            const isActive = activeSiteViewTab === btn.id;
+                            return (
+                                <Button
+                                    key={btn.id}
+                                    size="sm"
+                                    h="36px"
+                                    leftIcon={<Icon as={btn.icon} fontSize="xs" color={isActive ? 'white' : 'gray.500'} />}
+                                    variant={isActive ? 'solid' : 'outline'}
+                                    bg={isActive ? 'gray.800' : 'white'}
+                                    color={isActive ? 'white' : 'gray.700'}
+                                    borderColor={isActive ? 'gray.800' : 'gray.300'}
+                                    borderRadius="md"
+                                    fontWeight="600"
+                                    fontSize="xs"
+                                    boxShadow={isActive ? 'sm' : 'none'}
+                                    _hover={{
+                                        bg: isActive ? 'gray.700' : 'gray.100',
+                                        borderColor: isActive ? 'gray.700' : 'gray.400',
+                                    }}
+                                    onClick={() => {
+                                        setActiveSiteViewTab(btn.id);
+                                        if (btn.id !== 'site_documents') setSelectedSiteDocPreview(null);
+                                    }}
+                                >
+                                    {btn.num}. {btn.label}
+                                </Button>
+                            );
+                        })}
+                    </SimpleGrid>
+                </Box>
+            </ModalHeader>
+
+            <ModalBody p={{ base: 4, md: 6 }} bg="white" flex={1} overflowY="auto">
+                {viewSite && (() => {
+                    const workTypeList = Array.from(new Set([
+                        ...(viewSite.workForAppley ? String(viewSite.workForAppley).split(',').map(w => w.trim()).filter(Boolean) : []),
+                        ...(Array.isArray(viewSite.ledgerItems) ? viewSite.ledgerItems.map(li => String(li?.workType || '').trim()).filter(Boolean) : [])
+                    ]));
+                    const siteLedgers = Array.isArray(viewSite.ledgerItems)
+                        ? viewSite.ledgerItems.filter(li => li && (li.ledger || li.workType || li.shortName || li.amount))
+                        : [];
+                    const totalLedgerBudget = siteLedgers.reduce((sum, li) => sum + (Number(li.amount) || 0), 0);
+                    const siteContacts = Array.isArray(viewSite.contactPersons)
+                        ? viewSite.contactPersons.filter(cp => cp && (cp.name || cp.designation || cp.phone))
+                        : [];
+                    const siteDocs = Array.isArray(viewSite.documents) ? viewSite.documents : [];
+
+                    return (
+                        <Box>
+                            {/* 1. SITE DETAILS AND TYPE OF WORK */}
+                            {activeSiteViewTab === 'site_details' && (
+                                <VStack spacing={4} align="stretch">
+                                    <Box bg="gray.50" p={4} borderRadius="lg" border="1px solid" borderColor="gray.200">
+                                        <Text fontSize="11px" fontWeight="700" color="gray.600" textTransform="uppercase" mb={3} letterSpacing="0.3px">
+                                            Site Information
+                                        </Text>
+                                        <SimpleGrid columns={{ base: 1, md: 4 }} spacing={3} mb={3}>
+                                            <Box bg="white" p={3} borderRadius="md" border="1px solid" borderColor="gray.200">
+                                                <Text fontSize="10px" fontWeight="700" color="gray.500" textTransform="uppercase">Site ID</Text>
+                                                <Text fontSize="xs" fontWeight="700" fontFamily="mono" color="gray.800" mt={1}>
+                                                    {viewSite.siteId || '—'}
+                                                </Text>
+                                            </Box>
+                                            <Box bg="white" p={3} borderRadius="md" border="1px solid" borderColor="gray.200">
+                                                <Text fontSize="10px" fontWeight="700" color="gray.500" textTransform="uppercase">Site Name</Text>
+                                                <Text fontSize="xs" fontWeight="700" color="gray.800" mt={1}>
+                                                    {viewSite.siteName || '—'}
+                                                </Text>
+                                            </Box>
+                                            <Box bg="white" p={3} borderRadius="md" border="1px solid" borderColor="gray.200">
+                                                <Text fontSize="10px" fontWeight="700" color="gray.500" textTransform="uppercase">Client ID - Name</Text>
+                                                <Text fontSize="xs" fontWeight="600" color="gray.800" mt={1}>
+                                                    {viewSite.client?.clientId ? `${viewSite.client.clientId} - ` : ''}{viewSite.client?.clientName || '—'}
+                                                </Text>
+                                            </Box>
+                                            <Box bg="white" p={3} borderRadius="md" border="1px solid" borderColor="gray.200">
+                                                <Text fontSize="10px" fontWeight="700" color="gray.500" textTransform="uppercase">Status</Text>
+                                                <Badge
+                                                    mt={1}
+                                                    colorScheme={normalizeSiteStatus(viewSite.status) === 'Active' ? 'green' : 'red'}
+                                                    variant="subtle"
+                                                    borderRadius="md"
+                                                    px={2}
+                                                    fontSize="10px"
+                                                >
+                                                    {normalizeSiteStatus(viewSite.status).toUpperCase()}
+                                                </Badge>
+                                            </Box>
+                                        </SimpleGrid>
+
+                                        <SimpleGrid columns={{ base: 1, md: 3 }} spacing={3}>
+                                            <Box gridColumn={{ md: 'span 2' }} bg="white" p={3} borderRadius="md" border="1px solid" borderColor="gray.200">
+                                                <Text fontSize="10px" fontWeight="700" color="gray.500" textTransform="uppercase">Site Address</Text>
+                                                <Text fontSize="xs" color="gray.800" mt={1}>
+                                                    {viewSite.siteAddress || 'Not specified'}
+                                                </Text>
+                                            </Box>
+                                            <Box bg="white" p={3} borderRadius="md" border="1px solid" borderColor="gray.200">
+                                                <Text fontSize="10px" fontWeight="700" color="gray.500" textTransform="uppercase">GPS / Location</Text>
+                                                {viewSite.siteLocation ? (
+                                                    <VStack align="start" spacing={1} mt={1}>
+                                                        <Text fontSize="xs" fontFamily="mono" color="gray.700" wordBreak="break-all">
+                                                            {viewSite.siteLocation}
+                                                        </Text>
+                                                        <Button
+                                                            as="a"
+                                                            target="_blank"
+                                                            rel="noopener noreferrer"
+                                                            href={viewSite.siteLocation.startsWith('http') ? viewSite.siteLocation : `https://www.google.com/maps?q=${viewSite.siteLocation}`}
+                                                            size="xs"
+                                                            variant="outline"
+                                                            borderColor="gray.300"
+                                                            bg="white"
+                                                            color="gray.700"
+                                                            leftIcon={<Icon as={FaMapMarkedAlt} />}
+                                                        >
+                                                            Open Google Maps
+                                                        </Button>
+                                                    </VStack>
+                                                ) : (
+                                                    <Text fontSize="xs" color="gray.400" mt={1}>Not provided</Text>
+                                                )}
+                                            </Box>
+                                        </SimpleGrid>
+                                    </Box>
+
+                                    <Box bg="gray.50" p={4} borderRadius="lg" border="1px solid" borderColor="gray.200">
+                                        <Flex justify="space-between" align="center" mb={2.5}>
+                                            <Text fontSize="11px" fontWeight="700" color="gray.600" textTransform="uppercase" letterSpacing="0.3px">
+                                                Type of Work
+                                            </Text>
+                                            <Text fontSize="11px" fontWeight="600" color="gray.500">
+                                                {workTypeList.length} type{workTypeList.length === 1 ? '' : 's'}
+                                            </Text>
+                                        </Flex>
+                                        {workTypeList.length > 0 ? (
+                                            <Wrap spacing={2}>
+                                                {workTypeList.map((wt, i) => (
+                                                    <Box
+                                                        key={i}
+                                                        bg="white"
+                                                        px={3}
+                                                        py={1.5}
+                                                        borderRadius="md"
+                                                        border="1px solid"
+                                                        borderColor="gray.300"
+                                                    >
+                                                        <Text fontSize="xs" fontWeight="600" color="gray.800">
+                                                            {wt}
+                                                        </Text>
+                                                    </Box>
+                                                ))}
+                                            </Wrap>
+                                        ) : (
+                                            <Box bg="white" p={4} borderRadius="md" border="1px solid" borderColor="gray.200" textAlign="center">
+                                                <Text fontSize="xs" color="gray.500">No type of work assigned for this site.</Text>
+                                            </Box>
+                                        )}
+                                    </Box>
+                                </VStack>
+                            )}
+
+                            {/* 2. LEDGER AND AMOUNT */}
+                            {activeSiteViewTab === 'ledger_amount' && (
+                                <Box bg="white" borderRadius="lg" border="1px solid" borderColor="gray.200" overflow="hidden">
+                                    <Flex justify="space-between" align="center" px={4} py={3} bg="gray.50" borderBottom="1px solid" borderColor="gray.200">
+                                        <Text fontSize="xs" fontWeight="700" color="gray.700" textTransform="uppercase" letterSpacing="0.3px">
+                                            Ledger Accounts &amp; Budget Allocation ({siteLedgers.length})
+                                        </Text>
+                                        <HStack spacing={2}>
+                                            <Text fontSize="11px" fontWeight="600" color="gray.500" textTransform="uppercase">Total Amount:</Text>
+                                            <Text fontSize="sm" fontWeight="700" fontFamily="mono" color="gray.900">
+                                                ₹{totalLedgerBudget.toLocaleString()}
+                                            </Text>
+                                        </HStack>
+                                    </Flex>
+                                    {siteLedgers.length > 0 ? (
+                                        <TableContainer overflowX="auto">
+                                            <Table size="sm" variant="simple">
+                                                <Thead bg="gray.50">
+                                                    <Tr>
+                                                        <Th fontSize="10px" color="gray.600" w="60px" textAlign="center">SR. NO</Th>
+                                                        <Th fontSize="10px" color="gray.600">TYPE OF WORK</Th>
+                                                        <Th fontSize="10px" color="gray.600">LEDGER</Th>
+                                                        <Th fontSize="10px" color="gray.600">SHORT NAME</Th>
+                                                        <Th fontSize="10px" color="gray.600">HSN / SAC</Th>
+                                                        <Th fontSize="10px" color="gray.600" textAlign="right">AMOUNT (₹)</Th>
+                                                    </Tr>
+                                                </Thead>
+                                                <Tbody>
+                                                    {siteLedgers.map((li, i) => (
+                                                        <Tr key={i} bg={i % 2 === 0 ? 'white' : 'gray.50'}>
+                                                            <Td fontSize="xs" color="gray.600" textAlign="center" fontWeight="semibold">{i + 1}</Td>
+                                                            <Td fontSize="xs" color="gray.700" fontWeight="medium">{li.workType || '—'}</Td>
+                                                            <Td fontSize="xs" fontWeight="700" color="gray.800">{li.ledger || '—'}</Td>
+                                                            <Td fontSize="xs" color="gray.600">{li.shortName || '—'}</Td>
+                                                            <Td fontSize="xs" fontFamily="mono" color="gray.600">{li.hsnSac || '—'}</Td>
+                                                            <Td fontSize="xs" fontWeight="700" fontFamily="mono" color="gray.900" textAlign="right">
+                                                                ₹{Number(li.amount || 0).toLocaleString()}
+                                                            </Td>
+                                                        </Tr>
+                                                    ))}
+                                                    <Tr bg="gray.100">
+                                                        <Td colSpan={5} fontSize="xs" fontWeight="700" color="gray.700" textAlign="right" textTransform="uppercase">
+                                                            Total Budget
+                                                        </Td>
+                                                        <Td fontSize="sm" fontWeight="800" fontFamily="mono" color="gray.900" textAlign="right">
+                                                            ₹{totalLedgerBudget.toLocaleString()}
+                                                        </Td>
+                                                    </Tr>
+                                                </Tbody>
+                                            </Table>
+                                        </TableContainer>
+                                    ) : (
+                                        <Box p={8} textAlign="center">
+                                            <Text fontSize="xs" color="gray.500">No ledger items or budget added for this site.</Text>
+                                        </Box>
+                                    )}
+                                </Box>
+                            )}
+
+                            {/* 3. CONTACT PERSON DETAILS */}
+                            {activeSiteViewTab === 'contact_persons' && (
+                                <Box bg="white" borderRadius="lg" border="1px solid" borderColor="gray.200" overflow="hidden">
+                                    <Flex justify="space-between" align="center" px={4} py={3} bg="gray.50" borderBottom="1px solid" borderColor="gray.200">
+                                        <Text fontSize="xs" fontWeight="700" color="gray.700" textTransform="uppercase" letterSpacing="0.3px">
+                                            Site Contact Persons ({siteContacts.length})
+                                        </Text>
+                                    </Flex>
+                                    {siteContacts.length > 0 ? (
+                                        <TableContainer overflowX="auto">
+                                            <Table size="sm" variant="simple">
+                                                <Thead bg="gray.50">
+                                                    <Tr>
+                                                        <Th fontSize="10px" color="gray.600" w="60px" textAlign="center">SR. NO</Th>
+                                                        <Th fontSize="10px" color="gray.600">FULL NAME</Th>
+                                                        <Th fontSize="10px" color="gray.600">DESIGNATION</Th>
+                                                        <Th fontSize="10px" color="gray.600">PHONE NUMBER</Th>
+                                                        <Th fontSize="10px" color="gray.600" textAlign="center">CALL</Th>
+                                                    </Tr>
+                                                </Thead>
+                                                <Tbody>
+                                                    {siteContacts.map((cp, i) => (
+                                                        <Tr key={i} bg={i % 2 === 0 ? 'white' : 'gray.50'}>
+                                                            <Td fontSize="xs" color="gray.600" textAlign="center" fontWeight="semibold">{i + 1}</Td>
+                                                            <Td fontSize="xs" fontWeight="700" color="gray.800">{cp.name || '—'}</Td>
+                                                            <Td fontSize="xs" color="gray.700">
+                                                                {cp.designation ? (
+                                                                    <Badge colorScheme="gray" variant="subtle" borderRadius="md" fontSize="10px" px={2} py={0.5}>
+                                                                        {cp.designation}
+                                                                    </Badge>
+                                                                ) : '—'}
+                                                            </Td>
+                                                            <Td fontSize="xs" fontFamily="mono" fontWeight="600" color="gray.800">{cp.phone || '—'}</Td>
+                                                            <Td textAlign="center">
+                                                                {cp.phone ? (
+                                                                    <IconButton
+                                                                        as="a"
+                                                                        href={`tel:${cp.phone}`}
+                                                                        aria-label={`Call ${cp.name || cp.phone}`}
+                                                                        icon={<FaPhoneAlt />}
+                                                                        size="xs"
+                                                                        variant="outline"
+                                                                        borderColor="gray.300"
+                                                                        color="gray.700"
+                                                                        borderRadius="md"
+                                                                    />
+                                                                ) : <Text fontSize="xs" color="gray.400">—</Text>}
+                                                            </Td>
+                                                        </Tr>
+                                                    ))}
+                                                </Tbody>
+                                            </Table>
+                                        </TableContainer>
+                                    ) : (
+                                        <Box p={8} textAlign="center">
+                                            <Text fontSize="xs" color="gray.500">No contact persons listed for this site.</Text>
+                                        </Box>
+                                    )}
+                                </Box>
+                            )}
+
+                            {/* 4. SITE DOCUMENTS */}
+                            {activeSiteViewTab === 'site_documents' && (
+                                <VStack spacing={4} align="stretch">
+                                    <Box bg="gray.50" p={3.5} borderRadius="lg" border="1px solid" borderColor="gray.200">
+                                        <Text fontSize="xs" fontWeight="700" color="gray.700" textTransform="uppercase" mb={3} letterSpacing="0.3px">
+                                            Uploaded Site Documents ({siteDocs.length})
+                                        </Text>
+                                        {siteDocs.length > 0 ? (
+                                            <SimpleGrid columns={{ base: 1, sm: 2, md: 3 }} spacing={3}>
+                                                {siteDocs.map((doc, idx) => {
+                                                    const docUrl = getFileUrl(doc.url);
+                                                    const fileName = doc.name || docUrl.split('/').pop() || `Document ${idx + 1}`;
+                                                    const vis = getDocVisual(fileName);
+                                                    const lower = fileName.toLowerCase();
+                                                    const isPdf = lower.endsWith('.pdf') || docUrl.toLowerCase().includes('.pdf');
+                                                    const isImage = /\.(jpg|jpeg|png|webp|gif)$/i.test(lower);
+                                                    const isSelected = selectedSiteDocPreview?.docUrl === docUrl;
+
+                                                    return (
+                                                        <Box
+                                                            key={doc._id || doc.url || idx}
+                                                            p={3}
+                                                            bg="white"
+                                                            borderRadius="lg"
+                                                            border="1.5px solid"
+                                                            borderColor={isSelected ? 'gray.700' : 'gray.200'}
+                                                            boxShadow={isSelected ? 'sm' : 'none'}
+                                                            display="flex"
+                                                            flexDirection="column"
+                                                            justifyContent="space-between"
+                                                            gap={2.5}
+                                                        >
+                                                            <HStack spacing={2.5} align="center" minW={0}>
+                                                                <Center w={9} h={9} borderRadius="md" bg="gray.50" border="1px solid" borderColor="gray.200" flexShrink={0}>
+                                                                    <Icon as={vis.icon} color="gray.600" w={4} h={4} />
+                                                                </Center>
+                                                                <Box minW={0} flex={1}>
+                                                                    <Text fontSize="xs" fontWeight="700" color="gray.800" isTruncated title={fileName}>
+                                                                        {idx + 1}. {fileName}
+                                                                    </Text>
+                                                                    <Text fontSize="10px" color="gray.500">
+                                                                        {vis.label}{doc.status ? ` • ${doc.status}` : ''}
+                                                                    </Text>
+                                                                </Box>
+                                                            </HStack>
+
+                                                            {isImage && (
+                                                                <Box
+                                                                    h="72px"
+                                                                    borderRadius="md"
+                                                                    overflow="hidden"
+                                                                    border="1px solid"
+                                                                    borderColor="gray.200"
+                                                                    bg="gray.50"
+                                                                    cursor="pointer"
+                                                                    onClick={() => setSelectedSiteDocPreview({ title: fileName, docUrl, isPdf, isImage })}
+                                                                >
+                                                                    <Image src={docUrl} alt={fileName} w="full" h="full" objectFit="cover" />
+                                                                </Box>
+                                                            )}
+
+                                                            <HStack spacing={2}>
+                                                                {(isPdf || isImage) && (
+                                                                    <Button
+                                                                        size="xs"
+                                                                        h="28px"
+                                                                        flex={1}
+                                                                        variant={isSelected ? 'solid' : 'outline'}
+                                                                        bg={isSelected ? 'gray.800' : 'white'}
+                                                                        color={isSelected ? 'white' : 'gray.700'}
+                                                                        borderColor={isSelected ? 'gray.800' : 'gray.300'}
+                                                                        _hover={{ bg: isSelected ? 'gray.700' : 'gray.50' }}
+                                                                        leftIcon={<Icon as={isPdf ? FaFilePdf : FaEye} fontSize="11px" />}
+                                                                        onClick={() => setSelectedSiteDocPreview({ title: fileName, docUrl, isPdf, isImage })}
+                                                                    >
+                                                                        Preview
+                                                                    </Button>
+                                                                )}
+                                                                <Button
+                                                                    as="a"
+                                                                    href={docUrl}
+                                                                    target="_blank"
+                                                                    rel="noopener noreferrer"
+                                                                    size="xs"
+                                                                    h="28px"
+                                                                    flex={isPdf || isImage ? undefined : 1}
+                                                                    variant="outline"
+                                                                    bg="white"
+                                                                    borderColor="gray.300"
+                                                                    color="gray.700"
+                                                                    rightIcon={<Icon as={FaExternalLinkAlt} fontSize="8px" />}
+                                                                >
+                                                                    Open
+                                                                </Button>
+                                                            </HStack>
+                                                        </Box>
+                                                    );
+                                                })}
+                                            </SimpleGrid>
+                                        ) : (
+                                            <Box bg="white" p={6} borderRadius="md" border="1px solid" borderColor="gray.200" textAlign="center">
+                                                <Text fontSize="xs" color="gray.500">No documents uploaded for this site.</Text>
+                                            </Box>
+                                        )}
+                                    </Box>
+
+                                    {selectedSiteDocPreview && (
+                                        <Box bg="gray.50" p={3.5} borderRadius="lg" border="1px solid" borderColor="gray.300">
+                                            <Flex justify="space-between" align="center" mb={2.5} wrap="wrap" gap={2}>
+                                                <HStack spacing={2}>
+                                                    <Icon as={selectedSiteDocPreview.isPdf ? FaFilePdf : FaEye} color="gray.700" fontSize="xs" />
+                                                    <Text fontSize="xs" fontWeight="700" color="gray.800">
+                                                        Preview: {selectedSiteDocPreview.title}
+                                                    </Text>
+                                                </HStack>
+                                                <HStack spacing={2}>
+                                                    <Button
+                                                        as="a"
+                                                        href={selectedSiteDocPreview.docUrl}
+                                                        target="_blank"
+                                                        rel="noopener noreferrer"
+                                                        size="xs"
+                                                        variant="outline"
+                                                        bg="white"
+                                                        borderColor="gray.300"
+                                                        rightIcon={<Icon as={FaExternalLinkAlt} fontSize="8px" />}
+                                                    >
+                                                        Open Full Tab
+                                                    </Button>
+                                                    <Button
+                                                        as="a"
+                                                        href={selectedSiteDocPreview.docUrl}
+                                                        download={selectedSiteDocPreview.title}
+                                                        size="xs"
+                                                        variant="outline"
+                                                        bg="white"
+                                                        borderColor="gray.300"
+                                                        leftIcon={<Icon as={FaDownload} fontSize="10px" />}
+                                                    >
+                                                        Download
+                                                    </Button>
+                                                    <IconButton
+                                                        aria-label="Close preview"
+                                                        icon={<FaTimes />}
+                                                        size="xs"
+                                                        variant="ghost"
+                                                        color="gray.600"
+                                                        onClick={() => setSelectedSiteDocPreview(null)}
+                                                    />
+                                                </HStack>
+                                            </Flex>
+                                            <Box bg="white" borderRadius="md" border="1px solid" borderColor="gray.200" overflow="hidden" p={selectedSiteDocPreview.isPdf ? 0 : 3} textAlign="center">
+                                                {selectedSiteDocPreview.isPdf ? (
+                                                    <Box
+                                                        as="iframe"
+                                                        src={selectedSiteDocPreview.docUrl}
+                                                        title={selectedSiteDocPreview.title}
+                                                        w="full"
+                                                        h="360px"
+                                                        border="0"
+                                                    />
+                                                ) : (
+                                                    <Image
+                                                        src={selectedSiteDocPreview.docUrl}
+                                                        alt={selectedSiteDocPreview.title}
+                                                        maxH="360px"
+                                                        mx="auto"
+                                                        borderRadius="md"
+                                                        objectFit="contain"
+                                                    />
+                                                )}
+                                            </Box>
+                                        </Box>
                                     )}
                                 </VStack>
-                            </Box>
-
-                            <Box w="full" bg="gray.50" p={4} borderRadius="2xl" border="1px solid" borderColor="gray.200">
-                                <Text fontSize="10px" fontWeight="black" color="teal.700" textTransform="uppercase" mb={2}>Site Documents</Text>
-                                <Wrap spacing={2}>
-                                    {viewSite.documents?.map((doc, idx) => {
-                                        const docUrl = getFileUrl(doc.url);
-                                        return (
-                                            <Button
-                                                key={idx}
-                                                as="a"
-                                                href={docUrl}
-                                                target="_blank"
-                                                rel="noopener noreferrer"
-                                                size="xs"
-                                                colorScheme="teal"
-                                                variant="solid"
-                                                leftIcon={<Icon as={FaFileAlt} />}
-                                                rightIcon={<Icon as={FaExternalLinkAlt} fontSize="8px" />}
-                                                borderRadius="lg"
-                                                fontWeight="bold"
-                                                onClick={(e) => {
-                                                    if (window.innerWidth < 768) {
-                                                        e.preventDefault();
-                                                        window.open(docUrl, '_blank', 'noopener,noreferrer');
-                                                    }
-                                                }}
-                                            >
-                                                {doc.name || `FILE ${idx + 1}`}
-                                            </Button>
-                                        );
-                                    })}
-                                    {(!viewSite.documents || viewSite.documents.length === 0) && (
-                                        <Text fontSize="xs" color="gray.400" fontStyle="italic">No documents uploaded.</Text>
-                                    )}
-                                </Wrap>
-                            </Box>
-                        </VStack>
-                    </SimpleGrid>
-                )}
+                            )}
+                        </Box>
+                    );
+                })()}
             </ModalBody>
-            <ModalFooter bg="gray.50">
-                <Button colorScheme="teal" px={10} borderRadius="full" shadow="md" onClick={() => setViewSite(null)}>Close</Button>
+
+            <ModalFooter bg="gray.50" borderTop="1px solid" borderColor="gray.200" flexShrink={0}>
+                <Button
+                    size="sm"
+                    variant="outline"
+                    borderColor="gray.300"
+                    bg="white"
+                    color="gray.700"
+                    px={6}
+                    borderRadius="md"
+                    onClick={closeSiteViewModal}
+                >
+                    Close
+                </Button>
             </ModalFooter>
         </ModalContent>
     </Modal>
