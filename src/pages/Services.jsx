@@ -10191,10 +10191,35 @@ const normalizeSiteStatus = (status) => {
     return 'Active';
 };
 
-const SiteMasterForm = () => {
+const isMonthScheduleType = (val) => /month/i.test(String(val || '').trim());
+
+const extractSiteWorkTypes = (siteObj) => {
+    if (!siteObj || typeof siteObj !== 'object') return [];
+    const seen = new Set();
+    const list = [];
+    const addType = (raw) => {
+        const cleaned = String(raw || '').trim();
+        if (!cleaned) return;
+        const key = cleaned.toLowerCase();
+        if (!seen.has(key)) {
+            seen.add(key);
+            list.push(cleaned);
+        }
+    };
+    if (siteObj.workForAppley) {
+        String(siteObj.workForAppley).split(',').forEach(addType);
+    }
+    if (Array.isArray(siteObj.ledgerItems)) {
+        siteObj.ledgerItems.forEach(li => addType(li?.workType));
+    }
+    return list.sort((a, b) => a.localeCompare(b));
+};
+
+const SiteMasterForm = ({ pendingSiteEditFromSchedule, onSiteSavedFromSchedule, onCancelReturnToSchedule } = {}) => {
     const toast = useToast();
     const { user } = useAuth();
     const isSuperAdmin = Boolean(user?.isSuperAdmin);
+    const handledScheduleReqRef = useRef(null);
     const [isLoading, setIsLoading] = useState(false);
     const [clients, setClients] = useState([]);
     const [employees, setEmployees] = useState([]);
@@ -10298,7 +10323,9 @@ const SiteMasterForm = () => {
     const availableWorkTypes = useMemo(() => {
         const siteWorkTypes = [];
         allSites.forEach(s => {
-            siteWorkTypes.push(s.workForAppley);
+            if (s.workForAppley) {
+                String(s.workForAppley).split(',').forEach(wt => siteWorkTypes.push(wt));
+            }
             if (Array.isArray(s.ledgerItems)) {
                 s.ledgerItems.forEach(li => siteWorkTypes.push(li?.workType));
             }
@@ -11007,9 +11034,11 @@ const SiteMasterForm = () => {
                     amount: item.amount === '' || item.amount === null ? 0 : (Number(item.amount) || 0),
                     hsnSac: item.hsnSac ? item.hsnSac.trim() : ''
                 }));
-            const rowWorkTypes = Array.from(new Set(cleanedLedgers.map(li => li.workType).filter(Boolean)));
-            const resolvedWorkForAppley = rowWorkTypes.length > 0
-                ? rowWorkTypes.join(', ')
+            const ledgerRowWorkTypes = ledgerItems
+                .map(li => String(li.workType || '').trim())
+                .filter(Boolean);
+            const resolvedWorkForAppley = ledgerRowWorkTypes.length > 0
+                ? Array.from(new Set(ledgerRowWorkTypes)).join(', ')
                 : String(formData.workForAppley || '').trim();
             uploadData.set('workForAppley', resolvedWorkForAppley);
             uploadData.append('ledgerItems', JSON.stringify(cleanedLedgers));
@@ -11036,10 +11065,20 @@ const SiteMasterForm = () => {
             }
 
             if (response.data.success) {
+                const returningSiteId = editId;
+                const shouldReturnToSchedule = Boolean(
+                    pendingSiteEditFromSchedule &&
+                    String(editId) === String(pendingSiteEditFromSchedule.siteId) &&
+                    typeof onSiteSavedFromSchedule === 'function'
+                );
                 toast({ title: editId ? "Updated" : "Success", description: editId ? "Site record updated" : "Site record stored successfully", status: "success", duration: 3000 });
+                const splitResolvedWorkTypes = String(resolvedWorkForAppley || '')
+                    .split(',')
+                    .map(w => w.trim())
+                    .filter(Boolean);
                 const newWorkTypesToKeep = Array.from(new Set([
-                    formData.workForAppley,
-                    ...ledgerItems.map(li => li.workType)
+                    ...ledgerRowWorkTypes,
+                    ...splitResolvedWorkTypes
                 ].map(w => String(w || '').trim()).filter(Boolean)));
                 newWorkTypesToKeep.forEach(wt => {
                     if (!availableWorkTypes.some(w => w.toLowerCase() === wt.toLowerCase())) {
@@ -11071,7 +11110,14 @@ const SiteMasterForm = () => {
                 setEditId('');
                 setNextSiteId('');
                 setQuotationNo('');
-                fetchInitial();
+                await fetchInitial();
+                if (shouldReturnToSchedule) {
+                    onSiteSavedFromSchedule({
+                        siteId: returningSiteId,
+                        workTypes: newWorkTypesToKeep,
+                        source: pendingSiteEditFromSchedule?.source || 'form'
+                    });
+                }
             }
         } catch (error) {
             toast({ title: "Error", description: error.response?.data?.message || "Failed to store record", status: "error", duration: 3000 });
@@ -11107,13 +11153,27 @@ const SiteMasterForm = () => {
         setShowClientDropdown(false);
         setNextSiteId('');
         setQuotationNo('');
-        const items = s.ledgerItems?.length > 0 ? s.ledgerItems.map(li => ({
-            workType: li.workType || s.workForAppley || '',
+        const headerWorkTypeTokens = String(s.workForAppley || '')
+            .split(',')
+            .map(w => w.trim())
+            .filter(Boolean);
+        let items = s.ledgerItems?.length > 0 ? s.ledgerItems.map(li => ({
+            workType: String(li.workType || '').trim(),
             ledger: li.ledger || '',
             shortName: li.shortName || '',
             amount: li.amount !== undefined && li.amount !== null ? li.amount : '',
             hsnSac: li.hsnSac || ''
-        })) : [{ workType: s.workForAppley || '', ledger: '', shortName: '', amount: '', hsnSac: '' }];
+        })) : (headerWorkTypeTokens.length > 0
+            ? headerWorkTypeTokens.map(wt => ({ ...EMPTY_LEDGER_ROW, workType: wt }))
+            : [{ ...EMPTY_LEDGER_ROW }]);
+        if (s.ledgerItems?.length > 0 && headerWorkTypeTokens.length > 0) {
+            const existingRowWorkTypeSet = new Set(items.map(it => it.workType.toLowerCase()).filter(Boolean));
+            headerWorkTypeTokens.forEach(wt => {
+                if (!existingRowWorkTypeSet.has(wt.toLowerCase())) {
+                    items.push({ ...EMPTY_LEDGER_ROW, workType: wt });
+                }
+            });
+        }
         setLedgerItems(items);
         items.forEach(item => {
             if (item.ledger) {
@@ -11215,6 +11275,30 @@ const SiteMasterForm = () => {
     }, [validSitesWithClient, clients, tableSearch, filterClientId, filterStatus]);
 
     useEffect(() => { fetchInitial(); }, []);
+
+    useEffect(() => {
+        if (!pendingSiteEditFromSchedule?.requestId || !pendingSiteEditFromSchedule?.siteId) return;
+        if (handledScheduleReqRef.current === pendingSiteEditFromSchedule.requestId) return;
+        const target = allSites.find(s => String(s._id) === String(pendingSiteEditFromSchedule.siteId));
+        if (!target || clients.length === 0) return;
+
+        handledScheduleReqRef.current = pendingSiteEditFromSchedule.requestId;
+        handleEditSite(target);
+        const suggested = String(pendingSiteEditFromSchedule.suggestedWorkType || '').trim();
+        if (suggested) {
+            setLedgerItems(prev => {
+                const alreadyExists = prev.some(li => String(li.workType || '').trim().toLowerCase() === suggested.toLowerCase());
+                if (alreadyExists) return prev;
+                const emptyIdx = prev.findIndex(li => !String(li.workType || '').trim() && !String(li.ledger || '').trim());
+                if (emptyIdx !== -1) {
+                    const copy = [...prev];
+                    copy[emptyIdx] = { ...copy[emptyIdx], workType: suggested };
+                    return copy;
+                }
+                return [...prev, { ...EMPTY_LEDGER_ROW, workType: suggested }];
+            });
+        }
+    }, [pendingSiteEditFromSchedule, allSites, clients]);
 
     return (
         <Box py={{ base: 4, md: 8 }} bg="gray.100" minH="100vh">
@@ -11327,6 +11411,43 @@ const SiteMasterForm = () => {
                                 <TabPanel p={0}>
                                     <form onSubmit={handleSubmit} onKeyDown={(e) => { if (e.key === 'Enter') e.preventDefault(); }}>
                                         <VStack spacing={5} align="stretch">
+                                            {pendingSiteEditFromSchedule && String(editId) === String(pendingSiteEditFromSchedule.siteId) && (
+                                                <Flex
+                                                    bg="gray.100"
+                                                    border="1px solid"
+                                                    borderColor="gray.300"
+                                                    borderRadius="md"
+                                                    px={4}
+                                                    py={2.5}
+                                                    align="center"
+                                                    justify="space-between"
+                                                    gap={3}
+                                                    wrap="wrap"
+                                                >
+                                                    <Text fontSize="xs" fontWeight="600" color="gray.800">
+                                                        {pendingSiteEditFromSchedule.source === 'assignModal'
+                                                            ? 'Adding Type of Work for Assign Resources — add the work type below and click '
+                                                            : 'Adding Type of Work for Schedule Master — add the work type below and click '}
+                                                        <Text as="span" fontWeight="800">Update Site Record</Text> to return automatically.
+                                                    </Text>
+                                                    {onCancelReturnToSchedule && (
+                                                        <Button
+                                                            size="xs"
+                                                            variant="outline"
+                                                            bg="white"
+                                                            borderColor="gray.300"
+                                                            onClick={() => {
+                                                                setEditId('');
+                                                                onCancelReturnToSchedule();
+                                                            }}
+                                                        >
+                                                            {pendingSiteEditFromSchedule.source === 'assignModal'
+                                                                ? 'Back to Assign Resource'
+                                                                : 'Back to Schedule Form'}
+                                                        </Button>
+                                                    )}
+                                                </Flex>
+                                            )}
                                             {/* Top Quotation No (left) + Copy From Client & Site (right) */}
                                             <Flex justify="space-between" align="stretch" gap={3} direction={{ base: 'column', lg: 'row' }} mb={-1}>
                                                 <Box w={{ base: 'full', lg: '220px' }} maxW="full" bg="gray.50" px={3} py={2} borderRadius="md" border="1px solid" borderColor="gray.200">
@@ -13329,7 +13450,7 @@ const SiteMasterForm = () => {
 );
 };
 
-const ScheduleMasterForm = () => {
+const ScheduleMasterForm = ({ onOpenSiteForWorkType, scheduleSiteReturnData } = {}) => {
     const toast = useToast();
     const { user } = useAuth();
     const [isLoading, setIsLoading] = useState(false);
@@ -13345,20 +13466,49 @@ const ScheduleMasterForm = () => {
     const [viewDate, setViewDate] = useState(new Date().toISOString().split('T')[0]);
     const [editId, setEditId] = useState(null);
 
-    // Search states
+    // Search & dropdown states
     const [clientSearch, setClientSearch] = useState('');
     const [siteSearch, setSiteSearch] = useState('');
+    const [instrSearch, setInstrSearch] = useState('');
     const [empSearch, setEmpSearch] = useState('');
     const [showClientList, setShowClientList] = useState(false);
     const [showSiteList, setShowSiteList] = useState(false);
+    const [showInstrList, setShowInstrList] = useState(false);
+    const [scheduleTypeSearch, setScheduleTypeSearch] = useState('');
+    const [showScheduleTypeList, setShowScheduleTypeList] = useState(false);
+    const prevWorkTypesBeforeRedirectRef = useRef(null);
+    const handledReturnIdRef = useRef(null);
     const [selectedClientName, setSelectedClientName] = useState('');
     const [selectedSiteName, setSelectedSiteName] = useState('');
+    const scheduleClientDropdownRef = useRef(null);
+    const scheduleSiteDropdownRef = useRef(null);
+    const scheduleInstrDropdownRef = useRef(null);
+    const scheduleTypeDropdownRef = useRef(null);
+
+    useEffect(() => {
+        const handleOutsideScheduleDropdown = (e) => {
+            if (scheduleClientDropdownRef.current && !scheduleClientDropdownRef.current.contains(e.target)) {
+                setShowClientList(false);
+            }
+            if (scheduleSiteDropdownRef.current && !scheduleSiteDropdownRef.current.contains(e.target)) {
+                setShowSiteList(false);
+            }
+            if (scheduleInstrDropdownRef.current && !scheduleInstrDropdownRef.current.contains(e.target)) {
+                setShowInstrList(false);
+            }
+            if (scheduleTypeDropdownRef.current && !scheduleTypeDropdownRef.current.contains(e.target)) {
+                setShowScheduleTypeList(false);
+            }
+        };
+        document.addEventListener('mousedown', handleOutsideScheduleDropdown);
+        return () => document.removeEventListener('mousedown', handleOutsideScheduleDropdown);
+    }, []);
 
     // Permission-gated inner tabs
     const scheduleInnerTabs = [
-        { key: 'scheduleMaster_form', label: 'Schedule Site Visit Form', icon: FaCalendarAlt, color: 'teal.600' },
+        { key: 'scheduleMaster_form', label: 'Schedule Site Visit Form', icon: FaCalendarAlt, color: 'gray.800' },
         { key: 'scheduleMaster_view', label: 'Scheduler View', icon: FaListUl, color: 'gray.800' },
-        { key: 'scheduleMaster_report', label: 'Site Allocation Report', icon: FaMapMarkedAlt, color: 'blue.600' },
+        { key: 'scheduleMaster_report', label: 'Site Allocation Report', icon: FaMapMarkedAlt, color: 'gray.800' },
     ].filter(t => hasPermission(user, t.key, 'read'));
 
     const [formData, setFormData] = useState({
@@ -13372,6 +13522,8 @@ const ScheduleMasterForm = () => {
     const { isOpen: isNoLedgerOpen, onOpen: onNoLedgerOpen, onClose: onNoLedgerClose } = useDisclosure();
     const { isOpen: isAssignOpen, onOpen: onAssignOpen, onClose: onAssignClose } = useDisclosure();
     const [assignTarget, setAssignTarget] = useState(null);
+    const pendingAssignRedirectRef = useRef(null);
+    const [assignRestoredDraft, setAssignRestoredDraft] = useState(null);
     const [compFiles, setCompFiles] = useState({ photos: [], dailyReports: [], data: [] });
     const [compTarget, setCompTarget] = useState(null);
     const [isCompLoading, setIsCompLoading] = useState(false);
@@ -13430,7 +13582,7 @@ const ScheduleMasterForm = () => {
 
             if (lRes.status === 'fulfilled' && lRes.value.data.success) setLedgers(lRes.value.data.data);
             else if (lRes.status === 'rejected') console.error('Failed to load ledgers:', lRes.reason);
-            
+
             if (igRes.status === 'fulfilled' && igRes.value.data.success) setInstrumentGroups(igRes.value.data.data);
             else if (igRes.status === 'rejected') console.error('Failed to load instrument groups:', igRes.reason);
         };
@@ -13438,11 +13590,11 @@ const ScheduleMasterForm = () => {
     }, []);
 
     useEffect(() => {
-        if (!formData.client) { 
-            setSites([]); 
-            setSelectedSiteName(''); 
+        if (!formData.client) {
+            setSites([]);
+            setSelectedSiteName('');
             setSiteSearch('');
-            return; 
+            return;
         }
         const fetchSites = async () => {
             try {
@@ -13458,7 +13610,7 @@ const ScheduleMasterForm = () => {
             }
         };
         fetchSites();
-    }, [formData.client]);
+    }, [formData.client, scheduleSiteReturnData?.returnId]);
 
     // Automatically sync selected site's ledgers whenever the site or sites list updates
     useEffect(() => {
@@ -13491,25 +13643,51 @@ const ScheduleMasterForm = () => {
     };
 
     const selectClient = (c) => {
-        setFormData(prev => ({ ...prev, client: c._id, site: '' }));
-        setSelectedClientName(c.clientName);
-        setClientSearch('');
-        setSiteSearch(''); // Important: Reset site search when client changes
+        if (!c) {
+            setFormData(prev => ({ ...prev, client: '', site: '', ledger: '', amount: 0, scheduleType: '' }));
+            setSelectedClientName('');
+            setSelectedSiteName('');
+            setSelectedSiteLedgers([]);
+            setClientSearch('');
+            setSiteSearch('');
+            setScheduleTypeSearch('');
+            setShowClientList(false);
+            setShowSiteList(false);
+            setShowScheduleTypeList(false);
+            return;
+        }
+        const label = c.clientId ? `${c.clientId} - ${c.clientName}` : (c.clientName || '');
+        setFormData(prev => ({ ...prev, client: c._id, site: '', ledger: '', amount: 0, scheduleType: '' }));
+        setSelectedClientName(label);
+        setClientSearch(label);
+        setSiteSearch('');
+        setScheduleTypeSearch('');
         setShowClientList(false);
+        setShowScheduleTypeList(false);
         setSelectedSiteName('');
+        setSelectedSiteLedgers([]);
     };
 
     const selectSite = (s) => {
-        setFormData(prev => ({ ...prev, site: s._id, ledger: '', amount: 0 }));
-        setSelectedSiteName(s.siteName);
+        if (!s) {
+            setFormData(prev => ({ ...prev, site: '', ledger: '', amount: 0, scheduleType: '' }));
+            setSelectedSiteName('');
+            setSelectedSiteLedgers([]);
+            setSiteSearch('');
+            setScheduleTypeSearch('');
+            setShowSiteList(false);
+            setShowScheduleTypeList(false);
+            return;
+        }
+        const label = s.siteId ? `${s.siteId} - ${s.siteName}` : (s.siteName || '');
+        setFormData(prev => ({ ...prev, site: s._id, ledger: '', amount: 0, scheduleType: '' }));
+        setSelectedSiteName(label);
         const siteLedgerItems = (s.ledgerItems || []).filter(li => li.ledger && li.amount);
         setSelectedSiteLedgers(siteLedgerItems);
-        setSiteSearch('');
+        setSiteSearch(label);
+        setScheduleTypeSearch('');
         setShowSiteList(false);
-        // Warn immediately if this site has no configured ledgers
-        if (siteLedgerItems.length === 0) {
-            onNoLedgerOpen();
-        }
+        setShowScheduleTypeList(false);
     };
 
     const handleHelperToggle = (empId) => {
@@ -13526,18 +13704,47 @@ const ScheduleMasterForm = () => {
         });
     };
 
+    const handleScheduleInstrGroupToggle = (groupId) => {
+        const group = instrumentGroups.find(g => g._id === groupId);
+        if (!group) return;
+        const groupInstIds = (group.instruments || []).map(i => i._id || i).filter(Boolean);
+        if (groupInstIds.length === 0) return;
+        setFormData(prev => {
+            const current = prev.instruments || [];
+            const allSelected = groupInstIds.every(id => current.includes(id));
+            const nextInstruments = allSelected
+                ? current.filter(id => !groupInstIds.includes(id))
+                : Array.from(new Set([...current, ...groupInstIds]));
+            return { ...prev, instruments: nextInstruments };
+        });
+    };
+
 
 
     const handleEdit = (schedule) => {
         setEditId(schedule._id);
-        setSelectedClientName(schedule.client?.clientName || '');
-        setSelectedSiteName(schedule.site?.siteName || '');
+        const cLabel = schedule.client?.clientId
+            ? `${schedule.client.clientId} - ${schedule.client.clientName || ''}`
+            : (schedule.client?.clientName || '');
+        const sLabel = schedule.site?.siteId
+            ? `${schedule.site.siteId} - ${schedule.site.siteName || ''}`
+            : (schedule.site?.siteName || '');
+        setSelectedClientName(cLabel);
+        setSelectedSiteName(sLabel);
+        setClientSearch(cLabel);
+        setSiteSearch(sLabel);
+        setScheduleTypeSearch(schedule.scheduleType || '');
+        setShowClientList(false);
+        setShowSiteList(false);
+        setShowInstrList(false);
+        setShowScheduleTypeList(false);
         const loadedOperative = schedule.operative?._id || schedule.operative || '';
 
         setFormData({
             client: schedule.client?._id || '',
             site: schedule.site?._id || '',
             scheduleDate: schedule.scheduleDate ? new Date(schedule.scheduleDate).toISOString().split('T')[0] : '',
+            endDate: schedule.endDate ? new Date(schedule.endDate).toISOString().split('T')[0] : '',
             workForAppley: schedule.workForAppley || '',
             operative: schedule.operative?._id || schedule.operative || '',
             helpers: schedule.helpers?.map(h => h._id || h) || [],
@@ -13614,7 +13821,7 @@ const ScheduleMasterForm = () => {
             return;
         }
 
-        const isMonth = rejectTargetSchedule?.scheduleType === 'MONTH';
+        const isMonth = isMonthScheduleType(rejectTargetSchedule?.scheduleType);
         if (isMonth && rejectScope === 'entire') {
             if (!rejectPassword) {
                 toast({ title: 'Password required', description: 'Security password is required to cancel the entire contract.', status: 'error', duration: 3000 });
@@ -13660,7 +13867,7 @@ const ScheduleMasterForm = () => {
 
     const handleRestoreClick = (schedule) => {
         setRestoreTargetSchedule(schedule);
-        setRestoreScope(schedule.scheduleType === 'MONTH' ? 'contract' : 'day');
+        setRestoreScope(isMonthScheduleType(schedule.scheduleType) ? 'contract' : 'day');
         onRestoreOpen();
     };
 
@@ -13669,7 +13876,7 @@ const ScheduleMasterForm = () => {
         setIsRestoreLoading(true);
         try {
             const payload = {
-                restoreScope: restoreTargetSchedule.scheduleType === 'MONTH' ? restoreScope : 'day'
+                restoreScope: isMonthScheduleType(restoreTargetSchedule.scheduleType) ? restoreScope : 'day'
             };
             const res = await api.put(`/schedule-master/restore-rejected/${restoreTargetSchedule._id}`, payload);
             if (res.data.success) {
@@ -13700,6 +13907,14 @@ const ScheduleMasterForm = () => {
         setEditId(null);
         setSelectedClientName('');
         setSelectedSiteName('');
+        setClientSearch('');
+        setSiteSearch('');
+        setInstrSearch('');
+        setScheduleTypeSearch('');
+        setShowClientList(false);
+        setShowSiteList(false);
+        setShowInstrList(false);
+        setShowScheduleTypeList(false);
         setSelectedSiteLedgers([]);
         setFormData({
             client: '', site: '', scheduleDate: '', endDate: '', includeSundays: false, workForAppley: '',
@@ -13711,6 +13926,15 @@ const ScheduleMasterForm = () => {
 
     const handleSubmit = async (e) => {
         e.preventDefault();
+        if (formData.scheduleType && String(formData.scheduleType).includes(',')) {
+            toast({
+                title: 'Select Single Schedule Type',
+                description: 'Please select one Type of Work at a time (combined values are not allowed).',
+                status: 'warning',
+                duration: 3000
+            });
+            return;
+        }
         setIsLoading(true);
         try {
             const payload = { ...formData };
@@ -13776,175 +14000,1119 @@ const ScheduleMasterForm = () => {
         }
     };
 
-    const filteredClients = clients.filter(c => c.clientName.toLowerCase().includes(clientSearch.toLowerCase()));
-    const filteredSites = sites.filter(s => s.siteName.toLowerCase().includes(siteSearch.toLowerCase()));
+    const selectedScheduleClientObj = useMemo(() => {
+        return clients.find(c => String(c._id) === String(formData.client)) || null;
+    }, [clients, formData.client]);
+
+    const selectedScheduleSiteObj = useMemo(() => {
+        return sites.find(s => String(s._id) === String(formData.site)) || null;
+    }, [sites, formData.site]);
+
+    const filteredClients = useMemo(() => {
+        const q = String(clientSearch || '').trim().toLowerCase();
+        const selectedLabel = selectedScheduleClientObj
+            ? (selectedScheduleClientObj.clientId
+                ? `${selectedScheduleClientObj.clientId} - ${selectedScheduleClientObj.clientName}`
+                : selectedScheduleClientObj.clientName).toLowerCase()
+            : '';
+        const matches = !q || (selectedLabel && q === selectedLabel)
+            ? clients
+            : clients.filter(c =>
+                (c.clientId || '').toLowerCase().includes(q) ||
+                (c.clientName || '').toLowerCase().includes(q) ||
+                (c.clientGroup || '').toLowerCase().includes(q)
+            );
+        return [...matches].sort((a, b) => {
+            const aId = String(a.clientId || '').trim();
+            const bId = String(b.clientId || '').trim();
+            if (Boolean(aId) !== Boolean(bId)) return aId ? -1 : 1;
+            const idCmp = aId.localeCompare(bId, undefined, { numeric: true, sensitivity: 'base' });
+            if (idCmp !== 0) return idCmp;
+            return String(a.clientName || '').localeCompare(String(b.clientName || ''), undefined, { sensitivity: 'base' });
+        });
+    }, [clients, clientSearch, selectedScheduleClientObj]);
+
+    const filteredSites = useMemo(() => {
+        const q = String(siteSearch || '').trim().toLowerCase();
+        const selectedLabel = selectedScheduleSiteObj
+            ? (selectedScheduleSiteObj.siteId
+                ? `${selectedScheduleSiteObj.siteId} - ${selectedScheduleSiteObj.siteName}`
+                : selectedScheduleSiteObj.siteName).toLowerCase()
+            : '';
+        const matches = !q || (selectedLabel && q === selectedLabel)
+            ? sites
+            : sites.filter(s =>
+                (s.siteId || '').toLowerCase().includes(q) ||
+                (s.siteName || '').toLowerCase().includes(q) ||
+                (s.siteAddress || '').toLowerCase().includes(q)
+            );
+        return [...matches].sort((a, b) => {
+            const aId = String(a.siteId || '').trim();
+            const bId = String(b.siteId || '').trim();
+            if (Boolean(aId) !== Boolean(bId)) return aId ? -1 : 1;
+            const idCmp = aId.localeCompare(bId, undefined, { numeric: true, sensitivity: 'base' });
+            if (idCmp !== 0) return idCmp;
+            return String(a.siteName || '').localeCompare(String(b.siteName || ''), undefined, { sensitivity: 'base' });
+        });
+    }, [sites, siteSearch, selectedScheduleSiteObj]);
+
+    const standaloneInstruments = useMemo(() => {
+        const base = instrList.filter(inst => !inst.parentInstrumentId);
+        return [...base].sort((a, b) => {
+            const sCmp = String(a.serialNo || '').localeCompare(String(b.serialNo || ''), undefined, { numeric: true, sensitivity: 'base' });
+            if (sCmp !== 0) return sCmp;
+            return String(a.instrumentName || '').localeCompare(String(b.instrumentName || ''), undefined, { sensitivity: 'base' });
+        });
+    }, [instrList]);
+
+    const filteredInstruments = useMemo(() => {
+        const q = String(instrSearch || '').trim().toLowerCase();
+        if (!q) return standaloneInstruments;
+        return standaloneInstruments.filter(inst =>
+            (inst.serialNo || '').toLowerCase().includes(q) ||
+            (inst.instrumentName || '').toLowerCase().includes(q) ||
+            (inst.model || '').toLowerCase().includes(q)
+        );
+    }, [standaloneInstruments, instrSearch]);
+
+    const siteWorkTypeOptions = useMemo(() => extractSiteWorkTypes(selectedScheduleSiteObj), [selectedScheduleSiteObj]);
+
+    const selectSiteWorkType = (workTypeVal) => {
+        const trimmed = String(workTypeVal || '').trim();
+        setFormData(prev => ({
+            ...prev,
+            scheduleType: trimmed,
+            endDate: isMonthScheduleType(trimmed) ? prev.endDate : ''
+        }));
+        setScheduleTypeSearch(trimmed);
+        setShowScheduleTypeList(false);
+    };
+
+    const handleGoToSiteMasterForWorkType = (suggested = '') => {
+        if (!formData.site) return;
+        prevWorkTypesBeforeRedirectRef.current = siteWorkTypeOptions;
+        setShowScheduleTypeList(false);
+        if (typeof onOpenSiteForWorkType === 'function') {
+            onOpenSiteForWorkType({
+                siteId: formData.site,
+                suggestedWorkType: String(suggested || '').trim(),
+                source: 'form'
+            });
+        }
+    };
+
+    const handleOpenSiteForAssignWorkType = ({ scheduleId, siteId, suggestedWorkType, prevWorkTypes, draftFormData, draftRequiredToday }) => {
+        if (!siteId || typeof onOpenSiteForWorkType !== 'function') return;
+        pendingAssignRedirectRef.current = {
+            scheduleId,
+            siteId,
+            prevWorkTypes: Array.isArray(prevWorkTypes) ? prevWorkTypes : [],
+            draftFormData,
+            draftRequiredToday
+        };
+        onAssignClose();
+        onOpenSiteForWorkType({
+            siteId,
+            suggestedWorkType: String(suggestedWorkType || '').trim(),
+            source: 'assignModal'
+        });
+    };
+
+    useEffect(() => {
+        if (!scheduleSiteReturnData?.returnId) return;
+        if (handledReturnIdRef.current === scheduleSiteReturnData.returnId) return;
+
+        if (scheduleSiteReturnData.source === 'assignModal') {
+            handledReturnIdRef.current = scheduleSiteReturnData.returnId;
+            const pendingAssign = pendingAssignRedirectRef.current;
+            pendingAssignRedirectRef.current = null;
+            if (!pendingAssign) return;
+
+            const restoreAssignModal = async () => {
+                let freshSchedules = schedules;
+                try {
+                    if (viewDate) {
+                        const sRes = await api.get(`/schedule-master?date=${viewDate}`);
+                        if (sRes.data?.success && Array.isArray(sRes.data.data)) {
+                            freshSchedules = sRes.data.data;
+                            setSchedules(freshSchedules);
+                        }
+                    }
+                } catch (err) {
+                    console.error('Failed to refresh schedules after site update:', err);
+                }
+
+                const matchedTarget = freshSchedules.find(s => String(s._id) === String(pendingAssign.scheduleId)) || assignTarget;
+                const returnedTypes = Array.isArray(scheduleSiteReturnData.workTypes)
+                    ? scheduleSiteReturnData.workTypes.flatMap(wt => String(wt || '').split(',').map(x => x.trim()).filter(Boolean))
+                    : [];
+                const prevSet = new Set((pendingAssign.prevWorkTypes || []).map(w => w.toLowerCase()));
+                const newlyAdded = !scheduleSiteReturnData.cancelled
+                    ? (returnedTypes.find(wt => wt && !prevSet.has(wt.toLowerCase())) || '')
+                    : '';
+
+                let hydratedTarget = matchedTarget;
+                if (matchedTarget && !scheduleSiteReturnData.cancelled && returnedTypes.length > 0 && matchedTarget.site) {
+                    hydratedTarget = {
+                        ...matchedTarget,
+                        site: {
+                            ...matchedTarget.site,
+                            workForAppley: matchedTarget.site.workForAppley || returnedTypes.join(', ')
+                        }
+                    };
+                }
+
+                const nextType = newlyAdded || pendingAssign.draftFormData?.scheduleType || '';
+                const nextDraftFormData = {
+                    ...pendingAssign.draftFormData,
+                    scheduleType: nextType,
+                    endDate: isMonthScheduleType(nextType) ? (pendingAssign.draftFormData?.endDate || '') : ''
+                };
+
+                if (hydratedTarget) setAssignTarget(hydratedTarget);
+                setAssignRestoredDraft({
+                    scheduleId: pendingAssign.scheduleId,
+                    formData: nextDraftFormData,
+                    requiredToday: pendingAssign.draftRequiredToday
+                });
+                onAssignOpen();
+            };
+
+            restoreAssignModal();
+            return;
+        }
+
+        if (String(scheduleSiteReturnData.siteId) !== String(formData.site)) return;
+        handledReturnIdRef.current = scheduleSiteReturnData.returnId;
+        const prevSet = new Set((prevWorkTypesBeforeRedirectRef.current || []).map(w => w.toLowerCase()));
+        const returnedTypes = Array.isArray(scheduleSiteReturnData.workTypes)
+            ? scheduleSiteReturnData.workTypes.flatMap(wt => String(wt || '').split(',').map(x => x.trim()).filter(Boolean))
+            : [];
+        const newlyAdded = returnedTypes.find(wt => wt && !prevSet.has(wt.toLowerCase()));
+        if (newlyAdded) {
+            setFormData(prev => ({
+                ...prev,
+                scheduleType: newlyAdded,
+                endDate: isMonthScheduleType(newlyAdded) ? prev.endDate : ''
+            }));
+            setScheduleTypeSearch(newlyAdded);
+        }
+        prevWorkTypesBeforeRedirectRef.current = null;
+    }, [scheduleSiteReturnData, formData.site]);
+
+    const sortedSchedules = useMemo(() => {
+        const compareNatural = (aVal, bVal) => {
+            const a = String(aVal || '').trim();
+            const b = String(bVal || '').trim();
+            if (Boolean(a) !== Boolean(b)) return a ? -1 : 1;
+            return a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' });
+        };
+        return [...(schedules || [])].sort((a, b) => {
+            const clientIdCmp = compareNatural(a.client?.clientId, b.client?.clientId);
+            if (clientIdCmp !== 0) return clientIdCmp;
+            const clientNameCmp = compareNatural(a.client?.clientName, b.client?.clientName);
+            if (clientNameCmp !== 0) return clientNameCmp;
+            const siteIdCmp = compareNatural(a.site?.siteId, b.site?.siteId);
+            if (siteIdCmp !== 0) return siteIdCmp;
+            return compareNatural(a.site?.siteName, b.site?.siteName);
+        });
+    }, [schedules]);
+
     const statusColors = { Scheduled: 'blue', Completed: 'green', Rejected: 'red' };
 
     return (
         <Box py={5} bg="gray.100" minH="100vh">
             <Container maxW="container.xl">
-                <Tabs variant="soft-rounded" colorScheme="blue" isLazy>
-                    <TabList mb={6} bg="white" p={2} borderRadius="2xl" boxShadow="sm" overflowX="auto">
+                <Tabs variant="soft-rounded" colorScheme="gray" isLazy>
+                    <TabList mb={5} bg="white" p={1.5} borderRadius="lg" border="1px solid" borderColor="gray.200" boxShadow="xs" overflowX="auto">
                         {scheduleInnerTabs.map(t => (
-                            <Tab key={t.key} _selected={{ color: 'white', bg: t.color }} px={6} borderRadius="xl" fontWeight="bold" whiteSpace="nowrap">
-                                <Icon as={t.icon} mr={2} /> {t.label}
+                            <Tab key={t.key} _selected={{ color: 'white', bg: t.color }} px={5} py={2} borderRadius="md" fontWeight="600" fontSize="sm" whiteSpace="nowrap" color="gray.600">
+                                <Icon as={t.icon} mr={2} fontSize="xs" /> {t.label}
                             </Tab>
                         ))}
                     </TabList>
                     <TabPanels>
-                        {/* ── TAB 1: Form ── */}
+                        {/* ── TAB 1: Desktop Schedule Site Visit Form ── */}
                         {scheduleInnerTabs.some(t => t.key === 'scheduleMaster_form') && (<TabPanel p={0}>
-                            <Card borderRadius="2xl" boxShadow="xl" bg="white" overflow="hidden">
-                        <Box bg={editId ? 'purple.600' : 'teal.600'} px={7} py={5} color="white">
-                            <HStack justify="space-between">
-                                <HStack>
-                                    <Icon as={editId ? FaEdit : FaCalendarAlt} w={5} h={5} />
-                                    <Heading size="md">{editId ? 'Edit Schedule' : 'Schedule Site Visit'}</Heading>
+                            <Card borderRadius="lg" boxShadow="sm" bg="white" border="1px solid" borderColor="gray.200" overflow="visible">
+                        <Box bg="#1E293B" px={{ base: 4, md: 6 }} py={4} color="white" borderTopRadius="lg" borderBottom="1px solid" borderColor="gray.700">
+                            <Flex justify="space-between" align="center" gap={3} wrap="wrap">
+                                <HStack spacing={3}>
+                                    <Icon as={editId ? FaEdit : FaCalendarAlt} w={4} h={4} color="gray.300" />
+                                    <Box>
+                                        <Heading size="sm" fontWeight="700" letterSpacing="0.2px">
+                                            {editId ? 'Edit Schedule Entry' : 'Schedule Site Visit'}
+                                        </Heading>
+                                        <Text fontSize="xs" color="gray.300">
+                                            Select client, active site, visit details &amp; instruments
+                                        </Text>
+                                    </Box>
                                 </HStack>
-                                {editId && <Button size="xs" colorScheme="whiteAlpha" onClick={handleClear}>New Schedule</Button>}
-                            </HStack>
+                                <HStack spacing={2}>
+                                    {editId && (
+                                        <Button
+                                            size="xs"
+                                            variant="outline"
+                                            borderColor="whiteAlpha.400"
+                                            color="white"
+                                            _hover={{ bg: 'whiteAlpha.200' }}
+                                            borderRadius="md"
+                                            onClick={handleClear}
+                                        >
+                                            + New Schedule
+                                        </Button>
+                                    )}
+                                </HStack>
+                            </Flex>
                         </Box>
-                        <CardBody px={7} py={6}>
+                        <CardBody px={{ base: 4, md: 6 }} py={5}>
                             <form onSubmit={handleSubmit}>
-                                <VStack spacing={6} align="stretch">
-                                    <SimpleGrid columns={{ base: 1, md: 2 }} spacing={8}>
-                                        {/* Client Select */}
-                                        <FormControl isRequired>
-                                            <FormLabel fontWeight="bold" fontSize="sm" color="gray.700">Client</FormLabel>
-                                            {selectedClientName && !showClientList ? (
-                                                <HStack bg="orange.50" border="1px solid" borderColor="orange.200" px={4} py={3} borderRadius="xl" justify="space-between">
-                                                    <Text fontWeight="bold" color="orange.700">{selectedClientName}</Text>
-                                                    <Button size="xs" variant="ghost" colorScheme="orange" onClick={() => setShowClientList(true)}>Change</Button>
-                                                </HStack>
-                                            ) : (
-                                                <Box position="relative">
-                                                    <Input placeholder="🔍 Search client..." value={clientSearch} onChange={e => setClientSearch(e.target.value)} onFocus={() => setShowClientList(true)} borderRadius="xl" bg="gray.50" />
+                                <VStack spacing={5} align="stretch">
+                                    {/* Section 1: Client & Site Selection */}
+                                    <Box bg="gray.50" p={4} borderRadius="lg" border="1px solid" borderColor="gray.200">
+                                        <Text fontSize="11px" fontWeight="700" color="gray.600" textTransform="uppercase" letterSpacing="wide" mb={3}>
+                                            1. Client &amp; Site Selection
+                                        </Text>
+                                        <SimpleGrid columns={{ base: 1, md: 2 }} spacing={4}>
+                                            {/* Client Select (ID - Name, sorted by ID then Name) */}
+                                            <FormControl isRequired minW={0}>
+                                                <FormLabel fontWeight="semibold" fontSize="xs" color="gray.700" mb={1.5}>
+                                                    Select Client (ID - Name)
+                                                </FormLabel>
+                                                <Box ref={scheduleClientDropdownRef} position="relative" w="full">
+                                                    <Flex
+                                                        align="center"
+                                                        w="full"
+                                                        bg="white"
+                                                        border="1px solid"
+                                                        borderColor={showClientList ? 'gray.600' : 'gray.300'}
+                                                        borderRadius="md"
+                                                        px={3}
+                                                        h="38px"
+                                                        boxShadow={showClientList ? '0 0 0 1px #4A5568' : 'none'}
+                                                    >
+                                                        <Icon as={FaSearch} color="gray.400" mr={2} fontSize="xs" flexShrink={0} />
+                                                        <Input
+                                                            variant="unstyled"
+                                                            size="sm"
+                                                            fontSize="xs"
+                                                            flex={1}
+                                                            minW={0}
+                                                            placeholder="Search client by ID or name..."
+                                                            value={
+                                                                showClientList
+                                                                    ? clientSearch
+                                                                    : (selectedScheduleClientObj
+                                                                        ? `${selectedScheduleClientObj.clientId ? selectedScheduleClientObj.clientId + ' - ' : ''}${selectedScheduleClientObj.clientName}`
+                                                                        : (selectedClientName || clientSearch))
+                                                            }
+                                                            onFocus={(e) => {
+                                                                setShowClientList(true);
+                                                                if (selectedScheduleClientObj) {
+                                                                    const lbl = `${selectedScheduleClientObj.clientId ? selectedScheduleClientObj.clientId + ' - ' : ''}${selectedScheduleClientObj.clientName}`;
+                                                                    setClientSearch(lbl);
+                                                                    setTimeout(() => e.target.select(), 0);
+                                                                }
+                                                            }}
+                                                            onChange={(e) => {
+                                                                const val = e.target.value;
+                                                                setClientSearch(val);
+                                                                setShowClientList(true);
+                                                                if (!val.trim()) {
+                                                                    selectClient(null);
+                                                                }
+                                                            }}
+                                                            fontWeight={selectedScheduleClientObj ? 'semibold' : 'normal'}
+                                                            color="gray.800"
+                                                        />
+                                                        {(formData.client || clientSearch) && (
+                                                            <IconButton
+                                                                aria-label="Clear client"
+                                                                icon={<FaTimes />}
+                                                                size="xs"
+                                                                variant="ghost"
+                                                                color="gray.400"
+                                                                _hover={{ color: 'gray.700', bg: 'gray.100' }}
+                                                                onClick={() => selectClient(null)}
+                                                                mr={0.5}
+                                                            />
+                                                        )}
+                                                        <IconButton
+                                                            aria-label="Toggle client list"
+                                                            icon={<FaChevronDown />}
+                                                            size="xs"
+                                                            variant="ghost"
+                                                            color="gray.500"
+                                                            _hover={{ bg: 'gray.100' }}
+                                                            onClick={() => setShowClientList(prev => !prev)}
+                                                        />
+                                                    </Flex>
                                                     {showClientList && (
-                                                        <Box position="absolute" zIndex={10} w="100%" bg="white" border="1px solid" borderColor="gray.200" borderRadius="xl" boxShadow="lg" maxH="200px" overflowY="auto" mt={1}>
-                                                            {filteredClients.map(c => (
-                                                                <Box key={c._id} px={4} py={2} cursor="pointer" _hover={{ bg: 'orange.50' }} onClick={() => selectClient(c)}>
-                                                                    <Text fontSize="sm" fontWeight="bold">{c.clientName}</Text>
-                                                                </Box>
-                                                            ))}
+                                                        <Box
+                                                            position="absolute"
+                                                            top="calc(100% + 4px)"
+                                                            left={0}
+                                                            right={0}
+                                                            zIndex={40}
+                                                            bg="white"
+                                                            border="1px solid"
+                                                            borderColor="gray.300"
+                                                            borderRadius="md"
+                                                            boxShadow="lg"
+                                                            overflow="hidden"
+                                                        >
+                                                            <Flex justify="space-between" align="center" px={3} py={1.5} bg="gray.50" borderBottom="1px solid" borderColor="gray.200">
+                                                                <Text fontSize="11px" fontWeight="semibold" color="gray.600">
+                                                                    {filteredClients.length} client{filteredClients.length === 1 ? '' : 's'} (sorted by ID, Name)
+                                                                </Text>
+                                                                <Text fontSize="11px" color="gray.500">ID - Client Name</Text>
+                                                            </Flex>
+                                                            <VStack align="stretch" spacing={0} maxH="220px" overflowY="auto">
+                                                                {filteredClients.length > 0 ? filteredClients.map(c => {
+                                                                    const isSel = String(c._id) === String(formData.client);
+                                                                    return (
+                                                                        <Flex
+                                                                            key={c._id}
+                                                                            px={3}
+                                                                            py={2}
+                                                                            align="center"
+                                                                            justify="space-between"
+                                                                            gap={2}
+                                                                            cursor="pointer"
+                                                                            bg={isSel ? 'gray.100' : 'white'}
+                                                                            _hover={{ bg: 'gray.50' }}
+                                                                            borderBottom="1px solid"
+                                                                            borderColor="gray.100"
+                                                                            onMouseDown={(e) => {
+                                                                                e.preventDefault();
+                                                                                selectClient(c);
+                                                                            }}
+                                                                        >
+                                                                            <HStack spacing={2} minW={0} flex={1}>
+                                                                                <Text
+                                                                                    fontSize="xs"
+                                                                                    fontWeight="bold"
+                                                                                    fontFamily="mono"
+                                                                                    color="gray.700"
+                                                                                    bg="gray.100"
+                                                                                    border="1px solid"
+                                                                                    borderColor="gray.200"
+                                                                                    px={2}
+                                                                                    py={0.5}
+                                                                                    borderRadius="sm"
+                                                                                    flexShrink={0}
+                                                                                >
+                                                                                    {c.clientId || '—'}
+                                                                                </Text>
+                                                                                <Text fontSize="xs" fontWeight={isSel ? 'bold' : 'medium'} color="gray.800" isTruncated>
+                                                                                    {c.clientName}
+                                                                                </Text>
+                                                                            </HStack>
+                                                                            {isSel && <Icon as={FaCheck} boxSize={3} color="gray.700" flexShrink={0} />}
+                                                                        </Flex>
+                                                                    );
+                                                                }) : (
+                                                                    <Box px={4} py={4} textAlign="center">
+                                                                        <Text fontSize="xs" color="gray.500">No clients matching &quot;{clientSearch}&quot;</Text>
+                                                                    </Box>
+                                                                )}
+                                                            </VStack>
                                                         </Box>
                                                     )}
                                                 </Box>
-                                            )}
-                                        </FormControl>
+                                            </FormControl>
 
-                                        {/* Site Select */}
-                                        <FormControl isRequired>
-                                            <FormLabel fontWeight="bold" fontSize="sm" color="gray.700">Site (Active Only)</FormLabel>
-                                            {!formData.client ? (
-                                                <Box bg="gray.50" border="1px dashed" borderColor="gray.300" px={4} py={3} borderRadius="xl">
-                                                    <Text fontSize="sm" color="gray.400">Select a client first</Text>
-                                                </Box>
-                                            ) : selectedSiteName && !showSiteList ? (
-                                                <HStack bg="teal.50" border="1px solid" borderColor="teal.200" px={4} py={3} borderRadius="xl" justify="space-between">
-                                                    <Text fontWeight="bold" color="teal.700">{selectedSiteName}</Text>
-                                                    <Button size="xs" variant="ghost" colorScheme="teal" onClick={() => setShowSiteList(true)}>Change</Button>
-                                                </HStack>
-                                            ) : (
-                                                <Box position="relative">
-                                                    <Input placeholder="🔍 Search site..." value={siteSearch} onChange={e => setSiteSearch(e.target.value)} onFocus={() => setShowSiteList(true)} borderRadius="xl" bg="gray.50" />
-                                                    {showSiteList && (
-                                                        <Box position="absolute" zIndex={10} w="100%" bg="white" border="1px solid" borderColor="gray.200" borderRadius="xl" boxShadow="lg" maxH="200px" overflowY="auto" mt={1}>
-                                                            {filteredSites.length > 0 ? (
-                                                                filteredSites.map(s => (
-                                                                    <Box key={s._id} px={4} py={2} cursor="pointer" _hover={{ bg: 'teal.50' }} onClick={() => selectSite(s)}>
-                                                                        <Text fontSize="sm" fontWeight="bold">{s.siteName}</Text>
-                                                                        <Text fontSize="xs" color="gray.400">{s.siteAddress}</Text>
+                                            {/* Site Select (Site ID - Site Name, sorted by Site ID then Site Name) */}
+                                            <FormControl isRequired minW={0}>
+                                                <FormLabel fontWeight="semibold" fontSize="xs" color="gray.700" mb={1.5}>
+                                                    Select Site (ID - Name, Active Only)
+                                                </FormLabel>
+                                                <Box ref={scheduleSiteDropdownRef} position="relative" w="full">
+                                                    <Flex
+                                                        align="center"
+                                                        w="full"
+                                                        bg={formData.client ? 'white' : 'gray.100'}
+                                                        border="1px solid"
+                                                        borderColor={showSiteList ? 'gray.600' : 'gray.300'}
+                                                        borderRadius="md"
+                                                        px={3}
+                                                        h="38px"
+                                                        boxShadow={showSiteList ? '0 0 0 1px #4A5568' : 'none'}
+                                                        opacity={formData.client ? 1 : 0.75}
+                                                    >
+                                                        <Icon as={FaSearch} color="gray.400" mr={2} fontSize="xs" flexShrink={0} />
+                                                        <Input
+                                                            variant="unstyled"
+                                                            size="sm"
+                                                            fontSize="xs"
+                                                            flex={1}
+                                                            minW={0}
+                                                            isDisabled={!formData.client}
+                                                            cursor={!formData.client ? 'not-allowed' : 'text'}
+                                                            placeholder={formData.client ? 'Search site by ID or name...' : 'Select a client first...'}
+                                                            value={
+                                                                showSiteList
+                                                                    ? siteSearch
+                                                                    : (selectedScheduleSiteObj
+                                                                        ? `${selectedScheduleSiteObj.siteId ? selectedScheduleSiteObj.siteId + ' - ' : ''}${selectedScheduleSiteObj.siteName}`
+                                                                        : (selectedSiteName || siteSearch))
+                                                            }
+                                                            onFocus={(e) => {
+                                                                if (!formData.client) return;
+                                                                setShowSiteList(true);
+                                                                if (selectedScheduleSiteObj) {
+                                                                    const lbl = `${selectedScheduleSiteObj.siteId ? selectedScheduleSiteObj.siteId + ' - ' : ''}${selectedScheduleSiteObj.siteName}`;
+                                                                    setSiteSearch(lbl);
+                                                                    setTimeout(() => e.target.select(), 0);
+                                                                }
+                                                            }}
+                                                            onChange={(e) => {
+                                                                if (!formData.client) return;
+                                                                const val = e.target.value;
+                                                                setSiteSearch(val);
+                                                                setShowSiteList(true);
+                                                                if (!val.trim()) {
+                                                                    selectSite(null);
+                                                                }
+                                                            }}
+                                                            fontWeight={selectedScheduleSiteObj ? 'semibold' : 'normal'}
+                                                            color="gray.800"
+                                                        />
+                                                        {formData.client && (formData.site || siteSearch) && (
+                                                            <IconButton
+                                                                aria-label="Clear site"
+                                                                icon={<FaTimes />}
+                                                                size="xs"
+                                                                variant="ghost"
+                                                                color="gray.400"
+                                                                _hover={{ color: 'gray.700', bg: 'gray.100' }}
+                                                                onClick={() => selectSite(null)}
+                                                                mr={0.5}
+                                                            />
+                                                        )}
+                                                        <IconButton
+                                                            aria-label="Toggle site list"
+                                                            icon={<FaChevronDown />}
+                                                            size="xs"
+                                                            variant="ghost"
+                                                            color="gray.500"
+                                                            _hover={{ bg: 'gray.100' }}
+                                                            isDisabled={!formData.client}
+                                                            onClick={() => {
+                                                                if (!formData.client) return;
+                                                                setShowSiteList(prev => !prev);
+                                                            }}
+                                                        />
+                                                    </Flex>
+                                                    {showSiteList && formData.client && (
+                                                        <Box
+                                                            position="absolute"
+                                                            top="calc(100% + 4px)"
+                                                            left={0}
+                                                            right={0}
+                                                            zIndex={40}
+                                                            bg="white"
+                                                            border="1px solid"
+                                                            borderColor="gray.300"
+                                                            borderRadius="md"
+                                                            boxShadow="lg"
+                                                            overflow="hidden"
+                                                        >
+                                                            <Flex justify="space-between" align="center" px={3} py={1.5} bg="gray.50" borderBottom="1px solid" borderColor="gray.200">
+                                                                <Text fontSize="11px" fontWeight="semibold" color="gray.600">
+                                                                    {filteredSites.length} site{filteredSites.length === 1 ? '' : 's'} (sorted by ID, Name)
+                                                                </Text>
+                                                                <Text fontSize="11px" color="gray.500">Site ID - Site Name</Text>
+                                                            </Flex>
+                                                            <VStack align="stretch" spacing={0} maxH="220px" overflowY="auto">
+                                                                {filteredSites.length > 0 ? filteredSites.map(s => {
+                                                                    const isSel = String(s._id) === String(formData.site);
+                                                                    return (
+                                                                        <Box
+                                                                            key={s._id}
+                                                                            px={3}
+                                                                            py={2}
+                                                                            cursor="pointer"
+                                                                            bg={isSel ? 'gray.100' : 'white'}
+                                                                            _hover={{ bg: 'gray.50' }}
+                                                                            borderBottom="1px solid"
+                                                                            borderColor="gray.100"
+                                                                            onMouseDown={(e) => {
+                                                                                e.preventDefault();
+                                                                                selectSite(s);
+                                                                            }}
+                                                                        >
+                                                                            <Flex align="center" justify="space-between" gap={2}>
+                                                                                <HStack spacing={2} minW={0} flex={1}>
+                                                                                    <Text
+                                                                                        fontSize="xs"
+                                                                                        fontWeight="bold"
+                                                                                        fontFamily="mono"
+                                                                                        color="gray.700"
+                                                                                        bg="gray.100"
+                                                                                        border="1px solid"
+                                                                                        borderColor="gray.200"
+                                                                                        px={2}
+                                                                                        py={0.5}
+                                                                                        borderRadius="sm"
+                                                                                        flexShrink={0}
+                                                                                    >
+                                                                                        {s.siteId || '—'}
+                                                                                    </Text>
+                                                                                    <Text fontSize="xs" fontWeight={isSel ? 'bold' : 'medium'} color="gray.800" isTruncated>
+                                                                                        {s.siteName}
+                                                                                    </Text>
+                                                                                </HStack>
+                                                                                {isSel && <Icon as={FaCheck} boxSize={3} color="gray.700" flexShrink={0} />}
+                                                                            </Flex>
+                                                                            {s.siteAddress && (
+                                                                                <Text fontSize="11px" color="gray.500" mt={0.5} isTruncated>
+                                                                                    {s.siteAddress}
+                                                                                </Text>
+                                                                            )}
+                                                                        </Box>
+                                                                    );
+                                                                }) : (
+                                                                    <Box px={4} py={4} textAlign="center">
+                                                                        <Text fontSize="xs" color="gray.500">
+                                                                            {sites.length === 0 ? 'No active sites found for this client' : 'No sites match your search'}
+                                                                        </Text>
                                                                     </Box>
-                                                                ))
-                                                            ) : (
-                                                                <Box px={4} py={4} textAlign="center">
-                                                                    <Text fontSize="sm" color="gray.500">
-                                                                        {sites.length === 0 ? "No active sites found for this client" : "No sites match your search"}
-                                                                    </Text>
+                                                                )}
+                                                            </VStack>
+                                                        </Box>
+                                                    )}
+                                                </Box>
+                                            </FormControl>
+                                        </SimpleGrid>
+                                    </Box>
+
+                                    {/* Section 2: Schedule Details */}
+                                    <Box bg="gray.50" p={4} borderRadius="lg" border="1px solid" borderColor="gray.200">
+                                        <Text fontSize="11px" fontWeight="700" color="gray.600" textTransform="uppercase" letterSpacing="wide" mb={3}>
+                                            2. Schedule Details
+                                        </Text>
+                                        <SimpleGrid columns={{ base: 1, md: isMonthScheduleType(formData.scheduleType) ? 3 : 2 }} spacing={4}>
+                                            <FormControl isRequired>
+                                                <FormLabel fontWeight="semibold" fontSize="xs" color="gray.700" mb={1.5}>Date</FormLabel>
+                                                <Input type="date" name="scheduleDate" value={formData.scheduleDate} onChange={handleChange} size="sm" h="38px" borderRadius="md" borderColor="gray.300" bg="white" />
+                                            </FormControl>
+                                            <FormControl minW={0}>
+                                                <Flex justify="space-between" align="center" mb={1.5}>
+                                                    <FormLabel fontWeight="semibold" fontSize="xs" color="gray.700" mb={0}>
+                                                        Schedule Type (Site Work Type)
+                                                    </FormLabel>
+                                                    {!formData.site ? (
+                                                        <Text fontSize="10px" fontWeight="semibold" color="gray.500">
+                                                            Select Site first
+                                                        </Text>
+                                                    ) : isMonthScheduleType(formData.scheduleType) ? (
+                                                        <Text fontSize="10px" fontWeight="semibold" color="gray.700">
+                                                            Monthly contract (auto-daily until End Date)
+                                                        </Text>
+                                                    ) : null}
+                                                </Flex>
+                                                {(() => {
+                                                    const q = String(scheduleTypeSearch || '').trim().toLowerCase();
+                                                    const selectedMatchesSearch = formData.scheduleType && q === formData.scheduleType.toLowerCase();
+                                                    const siteMatches = (!q || selectedMatchesSearch)
+                                                        ? siteWorkTypeOptions
+                                                        : siteWorkTypeOptions.filter(w => w.toLowerCase().includes(q));
+                                                    const hasExactSiteMatch = q ? siteWorkTypeOptions.some(w => w.toLowerCase() === q) : true;
+                                                    const typedNewSuggestion = (!hasExactSiteMatch && !selectedMatchesSearch && String(scheduleTypeSearch || '').trim())
+                                                        ? String(scheduleTypeSearch).trim()
+                                                        : '';
+                                                    return (
+                                                        <Box ref={scheduleTypeDropdownRef} position="relative" w="full">
+                                                            <Flex
+                                                                align="center"
+                                                                w="full"
+                                                                bg={formData.site ? 'white' : 'gray.100'}
+                                                                border="1px solid"
+                                                                borderColor={showScheduleTypeList ? 'gray.600' : 'gray.300'}
+                                                                borderRadius="md"
+                                                                px={3}
+                                                                h="38px"
+                                                                boxShadow={showScheduleTypeList ? '0 0 0 1px #4A5568' : 'none'}
+                                                                opacity={formData.site ? 1 : 0.75}
+                                                            >
+                                                                <Input
+                                                                    variant="unstyled"
+                                                                    size="sm"
+                                                                    fontSize="xs"
+                                                                    flex={1}
+                                                                    minW={0}
+                                                                    isDisabled={!formData.site}
+                                                                    cursor={!formData.site ? 'not-allowed' : 'text'}
+                                                                    placeholder={formData.site ? 'Select type of work for this site...' : 'Select a site first...'}
+                                                                    value={
+                                                                        showScheduleTypeList
+                                                                            ? scheduleTypeSearch
+                                                                            : (formData.scheduleType || scheduleTypeSearch)
+                                                                    }
+                                                                    onFocus={(e) => {
+                                                                        if (!formData.site) return;
+                                                                        setShowScheduleTypeList(true);
+                                                                        if (formData.scheduleType) {
+                                                                            setScheduleTypeSearch(formData.scheduleType);
+                                                                            setTimeout(() => e.target.select(), 0);
+                                                                        }
+                                                                    }}
+                                                                    onChange={(e) => {
+                                                                        if (!formData.site) return;
+                                                                        const val = e.target.value;
+                                                                        setScheduleTypeSearch(val);
+                                                                        setShowScheduleTypeList(true);
+                                                                        if (!val.trim()) {
+                                                                            setFormData(prev => ({ ...prev, scheduleType: '', endDate: '' }));
+                                                                        }
+                                                                    }}
+                                                                    onKeyDown={(e) => {
+                                                                        if (e.key === 'Enter' && formData.site) {
+                                                                            e.preventDefault();
+                                                                            if (hasExactSiteMatch && siteMatches.length > 0) {
+                                                                                selectSiteWorkType(siteMatches[0]);
+                                                                            } else if (typedNewSuggestion) {
+                                                                                handleGoToSiteMasterForWorkType(typedNewSuggestion);
+                                                                            }
+                                                                        } else if (e.key === 'Escape') {
+                                                                            setShowScheduleTypeList(false);
+                                                                        }
+                                                                    }}
+                                                                    fontWeight={formData.scheduleType ? 'semibold' : 'normal'}
+                                                                    color="gray.800"
+                                                                    autoComplete="off"
+                                                                />
+                                                                {formData.site && (formData.scheduleType || scheduleTypeSearch) && (
+                                                                    <IconButton
+                                                                        aria-label="Clear schedule type"
+                                                                        icon={<FaTimes />}
+                                                                        size="xs"
+                                                                        variant="ghost"
+                                                                        color="gray.400"
+                                                                        _hover={{ color: 'gray.700', bg: 'gray.100' }}
+                                                                        onClick={() => selectSiteWorkType('')}
+                                                                        mr={0.5}
+                                                                    />
+                                                                )}
+                                                                <IconButton
+                                                                    aria-label="Toggle schedule types"
+                                                                    icon={<FaChevronDown />}
+                                                                    size="xs"
+                                                                    variant="ghost"
+                                                                    color="gray.500"
+                                                                    _hover={{ bg: 'gray.100' }}
+                                                                    isDisabled={!formData.site}
+                                                                    onClick={() => {
+                                                                        if (!formData.site) return;
+                                                                        setShowScheduleTypeList(prev => !prev);
+                                                                    }}
+                                                                />
+                                                            </Flex>
+
+                                                            {showScheduleTypeList && formData.site && (
+                                                                <Box
+                                                                    position="absolute"
+                                                                    top="calc(100% + 4px)"
+                                                                    left={0}
+                                                                    right={0}
+                                                                    zIndex={45}
+                                                                    bg="white"
+                                                                    border="1px solid"
+                                                                    borderColor="gray.300"
+                                                                    borderRadius="md"
+                                                                    boxShadow="lg"
+                                                                    overflow="hidden"
+                                                                >
+                                                                    <Box maxH="220px" overflowY="auto">
+                                                                        <Flex justify="space-between" align="center" px={3} py={1.5} bg="gray.50" borderBottom="1px solid" borderColor="gray.200">
+                                                                            <Text fontSize="10px" fontWeight="bold" color="gray.600" textTransform="uppercase">
+                                                                                Site Work Types ({siteMatches.length})
+                                                                            </Text>
+                                                                            <Text fontSize="10px" color="gray.500">
+                                                                                {selectedScheduleSiteObj?.siteId || 'Site'}
+                                                                            </Text>
+                                                                        </Flex>
+                                                                        {siteMatches.length > 0 ? siteMatches.map(wt => {
+                                                                            const isSel = String(formData.scheduleType || '').toLowerCase() === wt.toLowerCase();
+                                                                            return (
+                                                                                <Flex
+                                                                                    key={wt}
+                                                                                    px={3}
+                                                                                    py={2}
+                                                                                    align="center"
+                                                                                    justify="space-between"
+                                                                                    cursor="pointer"
+                                                                                    bg={isSel ? 'gray.100' : 'white'}
+                                                                                    _hover={{ bg: 'gray.50' }}
+                                                                                    borderBottom="1px solid"
+                                                                                    borderColor="gray.100"
+                                                                                    onMouseDown={(e) => {
+                                                                                        e.preventDefault();
+                                                                                        selectSiteWorkType(wt);
+                                                                                    }}
+                                                                                >
+                                                                                    <HStack spacing={2} minW={0}>
+                                                                                        <Text fontSize="xs" fontWeight={isSel ? '700' : '500'} color="gray.800" isTruncated>
+                                                                                            {wt}
+                                                                                        </Text>
+                                                                                        {isMonthScheduleType(wt) && (
+                                                                                            <Text fontSize="10px" color="gray.500" flexShrink={0}>
+                                                                                                (End Date / Monthly)
+                                                                                            </Text>
+                                                                                        )}
+                                                                                    </HStack>
+                                                                                    {isSel && <Icon as={FaCheck} boxSize={3} color="gray.700" />}
+                                                                                </Flex>
+                                                                            );
+                                                                        }) : (
+                                                                            <Box px={3} py={2.5}>
+                                                                                <Text fontSize="11px" color="gray.500">
+                                                                                    {siteWorkTypeOptions.length === 0
+                                                                                        ? 'No work types set on this site yet.'
+                                                                                        : `No site work types matching "${scheduleTypeSearch}"`}
+                                                                                </Text>
+                                                                            </Box>
+                                                                        )}
+                                                                    </Box>
+
+                                                                    <Flex
+                                                                        px={3}
+                                                                        py={2}
+                                                                        align="center"
+                                                                        justify="space-between"
+                                                                        gap={2}
+                                                                        cursor="pointer"
+                                                                        bg="gray.50"
+                                                                        borderTop="1px solid"
+                                                                        borderColor="gray.200"
+                                                                        _hover={{ bg: 'gray.100' }}
+                                                                        onMouseDown={(e) => {
+                                                                            e.preventDefault();
+                                                                            handleGoToSiteMasterForWorkType(typedNewSuggestion);
+                                                                        }}
+                                                                    >
+                                                                        <HStack spacing={2} minW={0}>
+                                                                            <Icon as={FaPlus} boxSize={3} color="gray.800" flexShrink={0} />
+                                                                            <Text fontSize="xs" fontWeight="700" color="gray.900" isTruncated>
+                                                                                {typedNewSuggestion
+                                                                                    ? `Create "${typedNewSuggestion}" in Site Master`
+                                                                                    : 'Create New Type of Work for This Site'}
+                                                                            </Text>
+                                                                        </HStack>
+                                                                        <Text fontSize="10px" color="gray.600" flexShrink={0}>Open Site Master</Text>
+                                                                    </Flex>
                                                                 </Box>
                                                             )}
                                                         </Box>
+                                                    );
+                                                })()}
+                                            </FormControl>
+                                            {isMonthScheduleType(formData.scheduleType) && (
+                                                <FormControl isRequired>
+                                                    <FormLabel fontWeight="semibold" fontSize="xs" color="gray.700" mb={1.5}>End Date</FormLabel>
+                                                    <Input type="date" name="endDate" value={formData.endDate} min={formData.scheduleDate || undefined} onChange={handleChange} size="sm" h="38px" borderRadius="md" borderColor="gray.300" bg="white" />
+                                                </FormControl>
+                                            )}
+                                        </SimpleGrid>
+                                    </Box>
+
+                                    {/* Section 3: Instrument Selection & Work Notes */}
+                                    <Box bg="gray.50" p={4} borderRadius="lg" border="1px solid" borderColor="gray.200">
+                                        <Flex justify="space-between" align="center" mb={3}>
+                                            <Text fontSize="11px" fontWeight="700" color="gray.600" textTransform="uppercase" letterSpacing="wide">
+                                                3. Instruments &amp; Additional Details
+                                            </Text>
+                                            {(formData.instruments || []).length > 0 && (
+                                                <Text fontSize="11px" fontWeight="semibold" color="gray.700" bg="white" border="1px solid" borderColor="gray.300" px={2} py={0.5} borderRadius="md">
+                                                    {(formData.instruments || []).length} Instrument{(formData.instruments || []).length === 1 ? '' : 's'} Selected
+                                                </Text>
+                                            )}
+                                        </Flex>
+
+                                        <VStack spacing={4} align="stretch">
+                                            {/* Instrument Selection (Multi-Select Combobox) */}
+                                            <FormControl>
+                                                <Flex justify="space-between" align="center" mb={1.5}>
+                                                    <FormLabel fontWeight="semibold" fontSize="xs" color="gray.700" mb={0}>
+                                                        Select Instrument(s)
+                                                    </FormLabel>
+                                                    {(formData.instruments || []).length > 0 && (
+                                                        <Button
+                                                            size="xs"
+                                                            variant="ghost"
+                                                            color="gray.600"
+                                                            _hover={{ color: 'red.600', bg: 'red.50' }}
+                                                            onClick={() => setFormData(prev => ({ ...prev, instruments: [] }))}
+                                                        >
+                                                            Clear All
+                                                        </Button>
+                                                    )}
+                                                </Flex>
+                                                <Box ref={scheduleInstrDropdownRef} position="relative" w="full">
+                                                    <Flex
+                                                        align="center"
+                                                        w="full"
+                                                        bg="white"
+                                                        border="1px solid"
+                                                        borderColor={showInstrList ? 'gray.600' : 'gray.300'}
+                                                        borderRadius="md"
+                                                        px={3}
+                                                        h="38px"
+                                                        boxShadow={showInstrList ? '0 0 0 1px #4A5568' : 'none'}
+                                                    >
+                                                        <Icon as={FaSearch} color="gray.400" mr={2} fontSize="xs" flexShrink={0} />
+                                                        <Input
+                                                            variant="unstyled"
+                                                            size="sm"
+                                                            fontSize="xs"
+                                                            flex={1}
+                                                            minW={0}
+                                                            placeholder="Search instrument by serial no, name or model..."
+                                                            value={instrSearch}
+                                                            onFocus={() => setShowInstrList(true)}
+                                                            onChange={(e) => {
+                                                                setInstrSearch(e.target.value);
+                                                                setShowInstrList(true);
+                                                            }}
+                                                            color="gray.800"
+                                                        />
+                                                        {instrSearch && (
+                                                            <IconButton
+                                                                aria-label="Clear instrument search"
+                                                                icon={<FaTimes />}
+                                                                size="xs"
+                                                                variant="ghost"
+                                                                color="gray.400"
+                                                                _hover={{ color: 'gray.700', bg: 'gray.100' }}
+                                                                onClick={() => setInstrSearch('')}
+                                                                mr={0.5}
+                                                            />
+                                                        )}
+                                                        <IconButton
+                                                            aria-label="Toggle instruments list"
+                                                            icon={<FaChevronDown />}
+                                                            size="xs"
+                                                            variant="ghost"
+                                                            color="gray.500"
+                                                            _hover={{ bg: 'gray.100' }}
+                                                            onClick={() => setShowInstrList(prev => !prev)}
+                                                        />
+                                                    </Flex>
+
+                                                    {showInstrList && (
+                                                        <Box
+                                                            mt={2}
+                                                            w="full"
+                                                            bg="white"
+                                                            border="1px solid"
+                                                            borderColor="gray.300"
+                                                            borderRadius="md"
+                                                            overflow="hidden"
+                                                        >
+                                                            <Flex justify="space-between" align="center" px={3} py={1.5} bg="gray.50" borderBottom="1px solid" borderColor="gray.200">
+                                                                <Text fontSize="11px" fontWeight="semibold" color="gray.600">
+                                                                    {filteredInstruments.length} instrument{filteredInstruments.length === 1 ? '' : 's'} available
+                                                                </Text>
+                                                                <HStack spacing={2}>
+                                                                    <Text fontSize="11px" color="gray.500" display={{ base: 'none', sm: 'block' }}>
+                                                                        Serial No • Name (Model)
+                                                                    </Text>
+                                                                    <Button
+                                                                        size="xs"
+                                                                        h="22px"
+                                                                        px={2}
+                                                                        variant="outline"
+                                                                        bg="white"
+                                                                        borderColor="gray.300"
+                                                                        color="gray.700"
+                                                                        onClick={() => setShowInstrList(false)}
+                                                                    >
+                                                                        Done
+                                                                    </Button>
+                                                                </HStack>
+                                                            </Flex>
+                                                            <Box maxH="220px" overflowY="auto">
+                                                                {instrumentGroups.length > 0 && !instrSearch.trim() && (
+                                                                    <Box bg="gray.50" borderBottom="1px solid" borderColor="gray.200">
+                                                                        <Text px={3} py={1} fontSize="10px" fontWeight="bold" color="gray.500" textTransform="uppercase">
+                                                                            Instrument Groups
+                                                                        </Text>
+                                                                        {instrumentGroups.map(grp => {
+                                                                            const groupInstIds = (grp.instruments || []).map(i => i._id || i).filter(Boolean);
+                                                                            if (groupInstIds.length === 0) return null;
+                                                                            const isGrpSel = groupInstIds.every(id => (formData.instruments || []).includes(id));
+                                                                            return (
+                                                                                <Flex
+                                                                                    key={grp._id}
+                                                                                    px={3}
+                                                                                    py={1.5}
+                                                                                    align="center"
+                                                                                    justify="space-between"
+                                                                                    cursor="pointer"
+                                                                                    bg={isGrpSel ? 'gray.200' : 'white'}
+                                                                                    _hover={{ bg: 'gray.100' }}
+                                                                                    borderTop="1px solid"
+                                                                                    borderColor="gray.100"
+                                                                                    onMouseDown={(e) => {
+                                                                                        e.preventDefault();
+                                                                                        handleScheduleInstrGroupToggle(grp._id);
+                                                                                    }}
+                                                                                >
+                                                                                    <HStack spacing={2.5} minW={0}>
+                                                                                        <Checkbox isChecked={isGrpSel} colorScheme="gray" size="sm" pointerEvents="none" />
+                                                                                        <Text fontSize="xs" fontWeight="bold" color="gray.800" isTruncated>
+                                                                                            Group: {grp.groupId}{grp.name ? ` - ${grp.name}` : ''}
+                                                                                        </Text>
+                                                                                    </HStack>
+                                                                                    <Text fontSize="10px" color="gray.500" flexShrink={0}>
+                                                                                        {groupInstIds.length} instruments
+                                                                                    </Text>
+                                                                                </Flex>
+                                                                            );
+                                                                        })}
+                                                                    </Box>
+                                                                )}
+
+                                                                {filteredInstruments.length > 0 ? filteredInstruments.map(inst => {
+                                                                    const isSel = (formData.instruments || []).includes(inst._id);
+                                                                    return (
+                                                                        <Flex
+                                                                            key={inst._id}
+                                                                            px={3}
+                                                                            py={2}
+                                                                            align="center"
+                                                                            justify="space-between"
+                                                                            gap={2}
+                                                                            cursor="pointer"
+                                                                            bg={isSel ? 'gray.100' : 'white'}
+                                                                            _hover={{ bg: 'gray.50' }}
+                                                                            borderBottom="1px solid"
+                                                                            borderColor="gray.100"
+                                                                            onMouseDown={(e) => {
+                                                                                e.preventDefault();
+                                                                                handleInstrumentToggle(inst._id);
+                                                                            }}
+                                                                        >
+                                                                            <HStack spacing={2.5} minW={0} flex={1}>
+                                                                                <Checkbox isChecked={isSel} colorScheme="gray" size="sm" pointerEvents="none" />
+                                                                                <Text
+                                                                                    fontSize="xs"
+                                                                                    fontWeight="bold"
+                                                                                    fontFamily="mono"
+                                                                                    color="gray.700"
+                                                                                    bg="gray.100"
+                                                                                    border="1px solid"
+                                                                                    borderColor="gray.200"
+                                                                                    px={2}
+                                                                                    py={0.5}
+                                                                                    borderRadius="sm"
+                                                                                    maxW="180px"
+                                                                                    isTruncated
+                                                                                    flexShrink={0}
+                                                                                >
+                                                                                    {inst.serialNo || '—'}
+                                                                                </Text>
+                                                                                <Text fontSize="xs" fontWeight={isSel ? 'bold' : 'medium'} color="gray.800" isTruncated>
+                                                                                    {inst.instrumentName || 'Unnamed'}{inst.model ? ` (${inst.model})` : ''}
+                                                                                </Text>
+                                                                            </HStack>
+                                                                            {isSel && <Icon as={FaCheck} boxSize={3} color="gray.700" flexShrink={0} />}
+                                                                        </Flex>
+                                                                    );
+                                                                }) : (
+                                                                    <Box px={4} py={4} textAlign="center">
+                                                                        <Text fontSize="xs" color="gray.500">
+                                                                            {standaloneInstruments.length === 0 ? 'No instruments available' : `No instruments matching "${instrSearch}"`}
+                                                                        </Text>
+                                                                    </Box>
+                                                                )}
+                                                            </Box>
+                                                        </Box>
                                                     )}
                                                 </Box>
-                                            )}
-                                        </FormControl>
-                                    </SimpleGrid>
 
-                                    <SimpleGrid columns={{ base: 1, md: 4 }} spacing={6}>
-                                        <FormControl isRequired>
-                                            <FormLabel fontWeight="bold" fontSize="sm" color="gray.700">Date</FormLabel>
-                                            <Input type="date" name="scheduleDate" value={formData.scheduleDate} onChange={handleChange} borderRadius="xl" bg="gray.50" />
-                                        </FormControl>
-                                        <FormControl isRequired>
-                                            <FormLabel fontWeight="bold" fontSize="sm" color="gray.700">Scheduler Status</FormLabel>
-                                            <Select name="dayStatus" value={formData.dayStatus} onChange={handleChange} borderRadius="xl" bg="gray.50">
-                                                <option value="Scheduled">Scheduled</option>
-                                                <option value="Completed">Completed</option>
-                                            </Select>
-                                        </FormControl>
-                                        <FormControl>
-                                            <FormLabel fontWeight="bold" fontSize="sm" color="gray.700">Schedule Type</FormLabel>
-                                            <Select name="scheduleType" value={formData.scheduleType} onChange={handleChange} borderRadius="xl" bg="gray.50" placeholder="Select Type">
-                                                <option value="VISIT">VISIT</option>
-                                                <option value="MONTH">MONTH</option>
-                                                <option value="TOPOGRAPHY SURVEY">TOPOGRAPHY SURVEY</option>
-                                                <option value="POINT MARKING">POINT MARKING</option>
-                                            </Select>
-                                        </FormControl>
-                                        {formData.scheduleType === 'MONTH' && (
-                                            <FormControl isRequired>
-                                                <FormLabel fontWeight="bold" fontSize="sm" color="gray.700">End Date</FormLabel>
-                                                <Input type="date" name="endDate" value={formData.endDate} onChange={handleChange} borderRadius="xl" bg="gray.50" />
+                                                {(formData.instruments || []).length > 0 && (
+                                                    <Wrap spacing={1.5} mt={2}>
+                                                        {(formData.instruments || []).map(instId => {
+                                                            const instObj = instrList.find(i => String(i._id) === String(instId));
+                                                            if (!instObj) return null;
+                                                            return (
+                                                                <HStack
+                                                                    key={instId}
+                                                                    bg="white"
+                                                                    border="1px solid"
+                                                                    borderColor="gray.300"
+                                                                    borderRadius="md"
+                                                                    px={2.5}
+                                                                    py={1}
+                                                                    spacing={1.5}
+                                                                >
+                                                                    <Text fontSize="xs" fontFamily="mono" fontWeight="bold" color="gray.700">
+                                                                        {instObj.serialNo}
+                                                                    </Text>
+                                                                    <Text fontSize="xs" color="gray.700">
+                                                                        {instObj.instrumentName ? `- ${instObj.instrumentName}` : ''}
+                                                                    </Text>
+                                                                    <IconButton
+                                                                        aria-label={`Remove ${instObj.serialNo}`}
+                                                                        icon={<FaTimes size="9px" />}
+                                                                        size="xs"
+                                                                        minW="16px"
+                                                                        h="16px"
+                                                                        variant="ghost"
+                                                                        color="gray.500"
+                                                                        _hover={{ color: 'red.600', bg: 'red.50' }}
+                                                                        onClick={() => handleInstrumentToggle(instId)}
+                                                                    />
+                                                                </HStack>
+                                                            );
+                                                        })}
+                                                    </Wrap>
+                                                )}
                                             </FormControl>
-                                        )}
-                                        <FormControl>
-                                            <FormLabel fontWeight="bold" fontSize="sm" color="gray.700">Site Ledger</FormLabel>
-                                            {!formData.site ? (
-                                                <Box bg="gray.50" border="1px dashed" borderColor="gray.300" px={4} py={3} borderRadius="xl">
-                                                    <Text fontSize="sm" color="gray.400">Select a site first</Text>
-                                                </Box>
-                                            ) : selectedSiteLedgers.length === 0 ? (
-                                                <HStack bg="red.50" border="1px solid" borderColor="red.200" px={4} py={3} borderRadius="xl" justify="space-between">
-                                                    <VStack align="start" spacing={0}>
-                                                        <Text fontSize="xs" color="red.600" fontWeight="bold">⚠ No ledgers configured</Text>
-                                                        <Text fontSize="10px" color="red.400">Add rates in Site Master first</Text>
-                                                    </VStack>
-                                                    <Button size="xs" colorScheme="red" variant="ghost" onClick={onNoLedgerOpen}>Details</Button>
-                                                </HStack>
-                                            ) : (
-                                                <Select
-                                                    name="ledger"
-                                                    value={formData.ledger}
-                                                    onChange={(e) => {
-                                                        const selected = selectedSiteLedgers.find(l => l.ledger === e.target.value);
-                                                        setFormData(prev => ({ ...prev, ledger: e.target.value, amount: selected ? selected.amount : 0 }));
-                                                    }}
-                                                    borderRadius="xl"
-                                                    bg="gray.50"
-                                                    placeholder="Select Ledger"
-                                                >
-                                                    {selectedSiteLedgers.map((l, i) => (
-                                                        <option key={i} value={l.ledger}>{l.ledger}</option>
-                                                    ))}
-                                                </Select>
-                                            )}
-                                        </FormControl>
-                                    </SimpleGrid>
 
-                                    <SimpleGrid columns={{ base: 1, md: 2 }} spacing={6}>
-                                        <FormControl>
-                                            <FormLabel fontWeight="bold" fontSize="sm" color="gray.700">Contact / Apply Details</FormLabel>
-                                            <Input name="workForAppley" placeholder="e.g. John Doe / Project Manager" value={formData.workForAppley} onChange={handleChange} borderRadius="xl" bg="gray.50" />
-                                        </FormControl>
-                                        <FormControl>
-                                            <FormLabel fontWeight="bold" fontSize="sm" color="gray.700">Notes</FormLabel>
-                                            <Input name="notes" placeholder="Optional notes..." value={formData.notes} onChange={handleChange} borderRadius="xl" bg="gray.50" />
-                                        </FormControl>
-                                    </SimpleGrid>
+                                            <SimpleGrid columns={{ base: 1, md: 2 }} spacing={4}>
+                                                <FormControl>
+                                                    <FormLabel fontWeight="semibold" fontSize="xs" color="gray.700" mb={1.5}>Contact / Apply Details</FormLabel>
+                                                    <Input name="workForAppley" placeholder="e.g. John Doe / Project Manager" value={formData.workForAppley} onChange={handleChange} size="sm" h="38px" borderRadius="md" borderColor="gray.300" bg="white" />
+                                                </FormControl>
+                                                <FormControl>
+                                                    <FormLabel fontWeight="semibold" fontSize="xs" color="gray.700" mb={1.5}>Notes</FormLabel>
+                                                    <Input name="notes" placeholder="Optional notes..." value={formData.notes} onChange={handleChange} size="sm" h="38px" borderRadius="md" borderColor="gray.300" bg="white" />
+                                                </FormControl>
+                                            </SimpleGrid>
+                                        </VStack>
+                                    </Box>
 
-                                    <Button type="submit" colorScheme={editId ? 'purple' : 'teal'} h="56px" borderRadius="xl" leftIcon={<Icon as={FaCheckCircle} />} isLoading={isLoading} isDisabled={formData.dayStatus === 'Completed' && !editId}>
-                                        {editId ? 'Update Schedule' : 'Confirm Schedule'}
-                                    </Button>
+                                    <Flex justify="flex-end" gap={3} pt={1}>
+                                        <Button
+                                            type="button"
+                                            variant="outline"
+                                            borderColor="gray.300"
+                                            bg="white"
+                                            color="gray.700"
+                                            h="42px"
+                                            px={6}
+                                            borderRadius="md"
+                                            onClick={handleClear}
+                                        >
+                                            Clear
+                                        </Button>
+                                        <Button
+                                            type="submit"
+                                            bg="#1E293B"
+                                            color="white"
+                                            _hover={{ bg: 'gray.700' }}
+                                            h="42px"
+                                            px={8}
+                                            borderRadius="md"
+                                            leftIcon={<Icon as={FaCheckCircle} />}
+                                            isLoading={isLoading}
+                                        >
+                                            {editId ? 'Update Schedule' : 'Confirm Schedule'}
+                                        </Button>
+                                    </Flex>
                                 </VStack>
                             </form>
                         </CardBody>
@@ -13991,7 +15159,9 @@ const ScheduleMasterForm = () => {
                                 <>
                                     {/* ── Mobile Scheduler Cards (Phones & Tablets) ── */}
                                     <VStack spacing={3} align="stretch" display={{ base: "flex", lg: "none" }}>
-                                        {schedules.map((s) => {
+                                        {sortedSchedules.map((s) => {
+                                            const clientDisplay = s.client?.clientId ? `${s.client.clientId} - ${s.client?.clientName || ''}` : (s.client?.clientName || 'Client');
+                                            const siteDisplay = s.site?.siteId ? `${s.site.siteId} - ${s.site?.siteName || ''}` : (s.site?.siteName || 'Site');
                                             let remainingInstIds = s.instruments?.map(i => i._id || i) || [];
                                             let groupsToRender = [];
                                             if (instrumentGroups && instrumentGroups.length > 0) {
@@ -14038,12 +15208,12 @@ const ScheduleMasterForm = () => {
                                                             {/* Row 2: Client & Site */}
                                                             <VStack align="start" spacing={0.5} bg="gray.50" p={2.5} borderRadius="lg">
                                                                 <HStack spacing={1.5}>
-                                                                    <Icon as={FaMapMarkerAlt} color="teal.500" w={3.5} h={3.5} />
-                                                                    <Text fontWeight="black" fontSize="sm" color="gray.800" noOfLines={1}>{s.site?.siteName || 'Site'}</Text>
+                                                                    <Icon as={FaBuilding} color="gray.500" w={3} h={3} />
+                                                                    <Text fontSize="xs" color="gray.700" fontWeight="bold" noOfLines={1}>{clientDisplay}</Text>
                                                                 </HStack>
-                                                                <HStack spacing={1.5} pl={5}>
-                                                                    <Icon as={FaBuilding} color="gray.400" w={3} h={3} />
-                                                                    <Text fontSize="xs" color="gray.600" fontWeight="bold" noOfLines={1}>{s.client?.clientName || 'Client'}</Text>
+                                                                <HStack spacing={1.5}>
+                                                                    <Icon as={FaMapMarkerAlt} color="teal.500" w={3.5} h={3.5} />
+                                                                    <Text fontWeight="black" fontSize="sm" color="gray.800" noOfLines={1}>{siteDisplay}</Text>
                                                                 </HStack>
                                                                 {s.workForAppley && (
                                                                     <Text fontSize="2xs" color="purple.600" fontWeight="bold" pl={5} mt={0.5}>
@@ -14140,7 +15310,8 @@ const ScheduleMasterForm = () => {
                                             <Thead bg="gray.50">
                                                 <Tr>
                                                     <Th py={4} color="gray.500" fontSize="10px" whiteSpace="nowrap">DATE</Th>
-                                                    <Th py={4} color="gray.500" fontSize="10px">CLIENT & SITE</Th>
+                                                    <Th py={4} color="gray.500" fontSize="10px">CLIENT (ID - NAME)</Th>
+                                                    <Th py={4} color="gray.500" fontSize="10px">SITE (ID - NAME)</Th>
                                                     <Th py={4} color="gray.500" fontSize="10px">OPERATIVE</Th>
                                                     <Th py={4} color="gray.500" fontSize="10px">HELPER</Th>
                                                     <Th py={4} color="gray.500" fontSize="10px">VEHICLE</Th>
@@ -14152,7 +15323,7 @@ const ScheduleMasterForm = () => {
                                                 </Tr>
                                             </Thead>
                                             <Tbody>
-                                                {schedules.map((s) => (
+                                                {sortedSchedules.map((s) => (
                                                     <Tr 
                                                         key={s._id} 
                                                         _hover={{ bg: 'blue.50', transition: 'background 0.2s' }} 
@@ -14165,10 +15336,16 @@ const ScheduleMasterForm = () => {
                                                             </Text>
                                                         </Td>
                                                         <Td py={3}>
+                                                            <Text fontWeight="bold" fontSize="sm" color="gray.800">
+                                                                {s.client?.clientId ? `${s.client.clientId} - ${s.client?.clientName || ''}` : (s.client?.clientName || '--')}
+                                                            </Text>
+                                                        </Td>
+                                                        <Td py={3}>
                                                             <VStack align="start" spacing={0}>
-                                                                <Text fontWeight="bold" fontSize="sm" color="gray.800">{s.site?.siteName}</Text>
-                                                                <Text fontSize="xs" color="gray.500">{s.client?.clientName}</Text>
-                                                                {s.workForAppley && <Text fontSize="xs" color="purple.600" mt={1}>Work For Apply: {s.workForAppley}</Text>}
+                                                                <Text fontWeight="bold" fontSize="sm" color="gray.800">
+                                                                    {s.site?.siteId ? `${s.site.siteId} - ${s.site?.siteName || ''}` : (s.site?.siteName || '--')}
+                                                                </Text>
+                                                                {s.workForAppley && <Text fontSize="xs" color="purple.600" mt={0.5}>Work For Apply: {s.workForAppley}</Text>}
                                                             </VStack>
                                                         </Td>
                                                         <Td py={3}>
@@ -14240,7 +15417,7 @@ const ScheduleMasterForm = () => {
                                                         <Td py={3}>
                                                             <VStack align="start" spacing={1}>
                                                                 {s.scheduleType && <Badge colorScheme="purple" fontSize="9px">{s.scheduleType}</Badge>}
-                                                                {s.scheduleType === 'MONTH' && s.monthGroupId && (
+                                                                {isMonthScheduleType(s.scheduleType) && s.monthGroupId && (
                                                                     <Badge colorScheme="blue" fontSize="8px">Grp ID: {s.monthGroupId}</Badge>
                                                                 )}
                                                             </VStack>
@@ -14305,6 +15482,9 @@ const ScheduleMasterForm = () => {
                 vehicles={vehicles}
                 instruments={instrList}
                 instrumentGroups={instrumentGroups}
+                onOpenSiteForWorkType={handleOpenSiteForAssignWorkType}
+                restoredDraft={assignRestoredDraft}
+                onConsumeRestoredDraft={() => setAssignRestoredDraft(null)}
                 onUpdate={async (payload) => {
                     setIsAssignLoading(true);
                     try {
@@ -14520,7 +15700,7 @@ const ScheduleMasterForm = () => {
                 }}
                 isCentered
                 motionPreset="slideInBottom"
-                size={rejectTargetSchedule?.scheduleType === 'MONTH' ? 'lg' : 'md'}
+                size={isMonthScheduleType(rejectTargetSchedule?.scheduleType) ? 'lg' : 'md'}
             >
                 <ModalOverlay backdropFilter="blur(8px)" bg="blackAlpha.700" />
                 <ModalContent borderRadius="3xl" overflow="hidden" boxShadow="2xl">
@@ -14532,12 +15712,12 @@ const ScheduleMasterForm = () => {
                                 </Box>
                                 <VStack align="start" spacing={0}>
                                     <Heading size="md">
-                                        {rejectTargetSchedule?.scheduleType === 'MONTH' && rejectScope === 'entire'
+                                        {isMonthScheduleType(rejectTargetSchedule?.scheduleType) && rejectScope === 'entire'
                                             ? 'Cancel Entire Monthly Contract'
                                             : 'Reject Schedule'}
                                     </Heading>
                                     <Text fontSize="sm" opacity={0.85}>
-                                        {rejectTargetSchedule?.scheduleType === 'MONTH'
+                                        {isMonthScheduleType(rejectTargetSchedule?.scheduleType)
                                             ? `Client: ${rejectTargetSchedule.client?.clientName || 'N/A'} • Site: ${rejectTargetSchedule.site?.siteName || 'N/A'}`
                                             : 'This action cannot be undone'}
                                     </Text>
@@ -14560,7 +15740,7 @@ const ScheduleMasterForm = () => {
                     <ModalBody px={7} py={6}>
                         <VStack spacing={4} align="stretch">
                             {/* Monthly Contract Scope Switcher */}
-                            {rejectTargetSchedule?.scheduleType === 'MONTH' && (
+                            {isMonthScheduleType(rejectTargetSchedule?.scheduleType) && (
                                 <Box p={4} bg="orange.50" borderRadius="2xl" border="1px solid" borderColor="orange.200">
                                     <HStack justify="space-between" mb={2}>
                                         <HStack spacing={2}>
@@ -14650,7 +15830,7 @@ const ScheduleMasterForm = () => {
                             )}
 
                             {/* Standard Warning for non-MONTH or Today Only */}
-                            {(!rejectTargetSchedule || rejectTargetSchedule.scheduleType !== 'MONTH' || rejectScope === 'today') && (
+                            {(!rejectTargetSchedule || !isMonthScheduleType(rejectTargetSchedule.scheduleType) || rejectScope === 'today') && (
                                 <Box p={4} bg="red.50" borderRadius="2xl" border="1px solid" borderColor="red.100">
                                     <HStack spacing={2} mb={1}>
                                         <Icon as={FaTimes} color="red.400" w={3} h={3} />
@@ -14663,7 +15843,7 @@ const ScheduleMasterForm = () => {
                             )}
 
                             {/* Password input strictly required for Cancel Entire Monthly Contract */}
-                            {rejectTargetSchedule?.scheduleType === 'MONTH' && rejectScope === 'entire' && (
+                            {isMonthScheduleType(rejectTargetSchedule?.scheduleType) && rejectScope === 'entire' && (
                                 <Box p={4} bg="red.50" borderRadius="2xl" border="1px solid" borderColor="red.200">
                                     <HStack justify="space-between" mb={2}>
                                         <HStack spacing={2}>
@@ -14705,13 +15885,13 @@ const ScheduleMasterForm = () => {
                             {/* Rejection / Cancellation Remark / Reason */}
                             <Box>
                                 <Text fontWeight="bold" fontSize="sm" color="gray.700" mb={2}>
-                                    {rejectTargetSchedule?.scheduleType === 'MONTH' && rejectScope === 'entire'
+                                    {isMonthScheduleType(rejectTargetSchedule?.scheduleType) && rejectScope === 'entire'
                                         ? 'Cancellation Remark / Reason'
                                         : 'Rejection Reason'} <Text as="span" color="red.500">*</Text>
                                 </Text>
                                 <Textarea
                                     placeholder={
-                                        rejectTargetSchedule?.scheduleType === 'MONTH' && rejectScope === 'entire'
+                                        isMonthScheduleType(rejectTargetSchedule?.scheduleType) && rejectScope === 'entire'
                                             ? 'Enter mandatory remark for cancelling this entire contract...'
                                             : 'Enter the reason for rejecting this schedule (required)...'
                                     }
@@ -14758,12 +15938,12 @@ const ScheduleMasterForm = () => {
                                 isLoading={isRejectLoading}
                                 isDisabled={
                                     !rejectReason.trim() ||
-                                    (rejectTargetSchedule?.scheduleType === 'MONTH' && rejectScope === 'entire' && rejectPassword !== 'Dskanak@1966')
+                                    (isMonthScheduleType(rejectTargetSchedule?.scheduleType) && rejectScope === 'entire' && rejectPassword !== 'Dskanak@1966')
                                 }
-                                leftIcon={<Icon as={rejectTargetSchedule?.scheduleType === 'MONTH' && rejectScope === 'entire' ? FaShieldAlt : FaTimes} />}
+                                leftIcon={<Icon as={isMonthScheduleType(rejectTargetSchedule?.scheduleType) && rejectScope === 'entire' ? FaShieldAlt : FaTimes} />}
                                 flex={1}
                             >
-                                {rejectTargetSchedule?.scheduleType === 'MONTH' && rejectScope === 'entire'
+                                {isMonthScheduleType(rejectTargetSchedule?.scheduleType) && rejectScope === 'entire'
                                     ? 'Cancel Entire Contract'
                                     : 'Confirm Reject'}
                             </Button>
@@ -14824,7 +16004,7 @@ const ScheduleMasterForm = () => {
                                 </VStack>
                             </Box>
 
-                            {restoreTargetSchedule?.scheduleType === 'MONTH' && restoreTargetSchedule?.monthGroupId && (
+                            {isMonthScheduleType(restoreTargetSchedule?.scheduleType) && restoreTargetSchedule?.monthGroupId && (
                                 <Box p={4} bg="blue.50" borderRadius="2xl" border="1px solid" borderColor="blue.200">
                                     <Text fontWeight="bold" fontSize="xs" color="blue.800" textTransform="uppercase" mb={2}>
                                         Monthly Recurring Contract Options (Group #{restoreTargetSchedule.monthGroupId})
@@ -15002,7 +16182,8 @@ const ScheduleMasterForm = () => {
     );
 };
 
-const ResourceAssignmentModal = ({ isOpen, onClose, schedule, schedules = [], employees, vehicles, instruments, instrumentGroups = [], onUpdate, isLoading, onPauseMonth, onResumeMonth, onCompleteMonth, onDeleteSchedule, isSuperAdmin, onRestore }) => {
+const ResourceAssignmentModal = ({ isOpen, onClose, schedule, schedules = [], employees, vehicles, instruments, instrumentGroups = [], onUpdate, isLoading, onPauseMonth, onResumeMonth, onCompleteMonth, onDeleteSchedule, isSuperAdmin, onRestore, onOpenSiteForWorkType, restoredDraft, onConsumeRestoredDraft }) => {
+    const toast = useToast();
     const [formData, setFormData] = useState({
         operative: '',
         helpers: [],
@@ -15019,6 +16200,9 @@ const ResourceAssignmentModal = ({ isOpen, onClose, schedule, schedules = [], em
     const [showResumeInput, setShowResumeInput] = useState(false);
     const [resumeDate, setResumeDate] = useState('');
     const [resumeIncludeSundays, setResumeIncludeSundays] = useState(false);
+    const [scheduleTypeSearch, setScheduleTypeSearch] = useState('');
+    const [showScheduleTypeList, setShowScheduleTypeList] = useState(false);
+    const assignScheduleTypeDropdownRef = useRef(null);
     const { isOpen: isPauseOpen, onOpen: onPauseOpen, onClose: onPauseClose } = useDisclosure();
     const { isOpen: isCompleteOpen, onOpen: onCompleteOpen, onClose: onCompleteClose } = useDisclosure();
     const [completeText, setCompleteText] = useState('');
@@ -15026,32 +16210,88 @@ const ResourceAssignmentModal = ({ isOpen, onClose, schedule, schedules = [], em
     const cancelCompleteRef = React.useRef();
 
     useEffect(() => {
+        const handleOutsideAssignDropdown = (e) => {
+            if (assignScheduleTypeDropdownRef.current && !assignScheduleTypeDropdownRef.current.contains(e.target)) {
+                setShowScheduleTypeList(false);
+            }
+        };
+        document.addEventListener('mousedown', handleOutsideAssignDropdown);
+        return () => document.removeEventListener('mousedown', handleOutsideAssignDropdown);
+    }, []);
+
+    useEffect(() => {
         if (!isOpen) {
             setShowResumeInput(false);
             setResumeDate('');
             setResumeIncludeSundays(false);
             setCompleteText('');
+            setShowScheduleTypeList(false);
         }
     }, [isOpen]);
 
     useEffect(() => {
-        if (schedule) {
-            const today = new Date().toISOString().split('T')[0];
-            const existingDate = schedule.scheduleDate
-                ? new Date(schedule.scheduleDate).toISOString().split('T')[0]
-                : today;
+        if (!schedule) return;
+        if (isOpen && restoredDraft && String(restoredDraft.scheduleId) === String(schedule._id)) {
+            const restoredForm = restoredDraft.formData || {};
             setFormData({
-                operative: schedule.operative?._id || schedule.operative || '',
-                helpers: schedule.helpers?.map(h => h._id || h) || [],
-                vehicle: schedule.vehicle?._id || schedule.vehicle || '',
-                instruments: schedule.instruments?.map(i => i._id || i) || [],
-                scheduleType: schedule.scheduleType || '',
-                endDate: schedule.endDate ? new Date(schedule.endDate).toISOString().split('T')[0] : '',
-                scheduleDate: existingDate
+                operative: restoredForm.operative || '',
+                helpers: Array.isArray(restoredForm.helpers) ? restoredForm.helpers : [],
+                vehicle: restoredForm.vehicle || '',
+                instruments: Array.isArray(restoredForm.instruments) ? restoredForm.instruments : [],
+                scheduleType: restoredForm.scheduleType || '',
+                endDate: restoredForm.endDate || '',
+                scheduleDate: restoredForm.scheduleDate || ''
             });
-            setRequiredToday(schedule.dayStatus !== 'Rejected');
+            setScheduleTypeSearch(restoredForm.scheduleType || '');
+            setRequiredToday(typeof restoredDraft.requiredToday === 'boolean' ? restoredDraft.requiredToday : (schedule.dayStatus !== 'Rejected'));
+            setShowScheduleTypeList(false);
+            if (typeof onConsumeRestoredDraft === 'function') onConsumeRestoredDraft();
+            return;
         }
-    }, [schedule, isOpen]);
+        const today = new Date().toISOString().split('T')[0];
+        const existingDate = schedule.scheduleDate
+            ? new Date(schedule.scheduleDate).toISOString().split('T')[0]
+            : today;
+        setFormData({
+            operative: schedule.operative?._id || schedule.operative || '',
+            helpers: schedule.helpers?.map(h => h._id || h) || [],
+            vehicle: schedule.vehicle?._id || schedule.vehicle || '',
+            instruments: schedule.instruments?.map(i => i._id || i) || [],
+            scheduleType: schedule.scheduleType || '',
+            endDate: schedule.endDate ? new Date(schedule.endDate).toISOString().split('T')[0] : '',
+            scheduleDate: existingDate
+        });
+        setScheduleTypeSearch(schedule.scheduleType || '');
+        setShowScheduleTypeList(false);
+        setRequiredToday(schedule.dayStatus !== 'Rejected');
+    }, [schedule, isOpen, restoredDraft]);
+
+    const siteWorkTypeOptions = useMemo(() => extractSiteWorkTypes(schedule?.site), [schedule?.site]);
+
+    const selectAssignWorkType = (workTypeVal) => {
+        const trimmed = String(workTypeVal || '').trim();
+        setFormData(prev => ({
+            ...prev,
+            scheduleType: trimmed,
+            endDate: isMonthScheduleType(trimmed) ? prev.endDate : ''
+        }));
+        setScheduleTypeSearch(trimmed);
+        setShowScheduleTypeList(false);
+    };
+
+    const handleAssignCreateWorkType = (suggested = '') => {
+        const targetSiteId = schedule?.site?._id || schedule?.site || '';
+        if (!targetSiteId || typeof onOpenSiteForWorkType !== 'function') return;
+        setShowScheduleTypeList(false);
+        onOpenSiteForWorkType({
+            scheduleId: schedule?._id,
+            siteId: targetSiteId,
+            suggestedWorkType: String(suggested || '').trim(),
+            prevWorkTypes: siteWorkTypeOptions,
+            draftFormData: { ...formData },
+            draftRequiredToday: requiredToday
+        });
+    };
 
     const handleHelperToggle = (id) => {
         if (!formData.operative || isCompleted || isRejected) return;
@@ -15119,7 +16359,7 @@ const ResourceAssignmentModal = ({ isOpen, onClose, schedule, schedules = [], em
     const isCompleted = schedule?.dayStatus === 'Completed';
     const isPaused = schedule?.dayStatus === 'Paused';
     const isRejected = schedule?.dayStatus === 'Rejected';
-    const isMonthType = schedule?.scheduleType === 'MONTH';
+    const isMonthType = isMonthScheduleType(schedule?.scheduleType);
     const isResourceDisabled = isCompleted || isRejected || !formData.operative;
 
     const currentVehicleId = formData.vehicle?._id || formData.vehicle || '';
@@ -15208,26 +16448,213 @@ const ResourceAssignmentModal = ({ isOpen, onClose, schedule, schedules = [], em
 
                         <SimpleGrid columns={{ base: 1, md: 2 }} spacing={6}>
                             <FormControl isDisabled={isCompleted || isRejected}>
-                                <FormLabel fontWeight="black" fontSize="xs" color="blue.600" textTransform="uppercase" mb={3} letterSpacing="wider">
-                                    <Icon as={FaListUl} mr={2} color="purple.500" /> Schedule Type
-                                </FormLabel>
-                                <Select 
-                                    value={formData.scheduleType} 
-                                    onChange={(e) => setFormData(prev => ({ ...prev, scheduleType: e.target.value }))}
-                                    borderRadius="2xl" 
-                                    bg="white" 
-                                    border="2px solid"
-                                    borderColor="gray.100"
-                                    _focus={{ borderColor: 'purple.400', boxShadow: 'none' }}
-                                    fontWeight="bold"
-                                    h="50px"
-                                    placeholder="Select Schedule Type"
-                                >
-                                    <option value="VISIT">VISIT</option>
-                                    <option value="MONTH">MONTH</option>
-                                    <option value="TOPOGRAPHY SURVEY">TOPOGRAPHY SURVEY</option>
-                                    <option value="POINT MARKING">POINT MARKING</option>
-                                </Select>
+                                <Flex justify="space-between" align="center" mb={3} gap={2}>
+                                    <FormLabel fontWeight="black" fontSize="xs" color="blue.600" textTransform="uppercase" mb={0} letterSpacing="wider">
+                                        <Icon as={FaListUl} mr={2} color="purple.500" /> Schedule Type (Type of Work)
+                                    </FormLabel>
+                                    {isMonthScheduleType(formData.scheduleType) && (
+                                        <Text fontSize="10px" fontWeight="bold" color="blue.600" flexShrink={0}>
+                                            Monthly
+                                        </Text>
+                                    )}
+                                </Flex>
+                                {(() => {
+                                    const q = String(scheduleTypeSearch || '').trim().toLowerCase();
+                                    const selectedMatchesSearch = formData.scheduleType && q === formData.scheduleType.toLowerCase();
+                                    const siteMatches = (!q || selectedMatchesSearch)
+                                        ? siteWorkTypeOptions
+                                        : siteWorkTypeOptions.filter(w => w.toLowerCase().includes(q));
+                                    const hasExactSiteMatch = q ? siteWorkTypeOptions.some(w => w.toLowerCase() === q) : true;
+                                    const typedNewSuggestion = (!hasExactSiteMatch && !selectedMatchesSearch && String(scheduleTypeSearch || '').trim())
+                                        ? String(scheduleTypeSearch).trim()
+                                        : '';
+                                    const isTypeDisabled = isCompleted || isRejected;
+                                    const hasSiteId = Boolean(schedule?.site?._id || schedule?.site);
+                                    return (
+                                        <Box ref={assignScheduleTypeDropdownRef} position="relative" w="full">
+                                            <Flex
+                                                align="center"
+                                                w="full"
+                                                bg={isTypeDisabled ? 'gray.100' : 'white'}
+                                                border="2px solid"
+                                                borderColor={showScheduleTypeList ? 'blue.400' : 'gray.200'}
+                                                borderRadius="2xl"
+                                                px={3.5}
+                                                h="50px"
+                                                opacity={isTypeDisabled ? 0.6 : 1}
+                                            >
+                                                <Input
+                                                    variant="unstyled"
+                                                    fontSize="sm"
+                                                    flex={1}
+                                                    minW={0}
+                                                    isDisabled={isTypeDisabled}
+                                                    cursor={isTypeDisabled ? 'not-allowed' : 'text'}
+                                                    placeholder="Select site work type..."
+                                                    value={
+                                                        showScheduleTypeList
+                                                            ? scheduleTypeSearch
+                                                            : (formData.scheduleType || scheduleTypeSearch)
+                                                    }
+                                                    onFocus={(e) => {
+                                                        if (isTypeDisabled) return;
+                                                        setShowScheduleTypeList(true);
+                                                        if (formData.scheduleType) {
+                                                            setScheduleTypeSearch(formData.scheduleType);
+                                                            setTimeout(() => e.target.select(), 0);
+                                                        }
+                                                    }}
+                                                    onChange={(e) => {
+                                                        if (isTypeDisabled) return;
+                                                        const val = e.target.value;
+                                                        setScheduleTypeSearch(val);
+                                                        setShowScheduleTypeList(true);
+                                                        if (!val.trim()) {
+                                                            setFormData(prev => ({ ...prev, scheduleType: '', endDate: '' }));
+                                                        }
+                                                    }}
+                                                    onKeyDown={(e) => {
+                                                        if (e.key === 'Enter' && !isTypeDisabled) {
+                                                            e.preventDefault();
+                                                            if (hasExactSiteMatch && siteMatches.length > 0) {
+                                                                selectAssignWorkType(siteMatches[0]);
+                                                            } else if (typedNewSuggestion && hasSiteId) {
+                                                                handleAssignCreateWorkType(typedNewSuggestion);
+                                                            }
+                                                        } else if (e.key === 'Escape') {
+                                                            setShowScheduleTypeList(false);
+                                                        }
+                                                    }}
+                                                    fontWeight="bold"
+                                                    color="gray.800"
+                                                    autoComplete="off"
+                                                />
+                                                {!isTypeDisabled && (formData.scheduleType || scheduleTypeSearch) && (
+                                                    <IconButton
+                                                        aria-label="Clear schedule type"
+                                                        icon={<FaTimes />}
+                                                        size="xs"
+                                                        variant="ghost"
+                                                        color="gray.400"
+                                                        _hover={{ color: 'gray.700', bg: 'gray.100' }}
+                                                        onClick={() => selectAssignWorkType('')}
+                                                        mr={0.5}
+                                                    />
+                                                )}
+                                                <IconButton
+                                                    aria-label="Toggle schedule types"
+                                                    icon={<FaChevronDown />}
+                                                    size="xs"
+                                                    variant="ghost"
+                                                    color="gray.500"
+                                                    _hover={{ bg: 'gray.100' }}
+                                                    isDisabled={isTypeDisabled}
+                                                    onClick={() => {
+                                                        if (isTypeDisabled) return;
+                                                        setShowScheduleTypeList(prev => !prev);
+                                                    }}
+                                                />
+                                            </Flex>
+
+                                            {showScheduleTypeList && !isTypeDisabled && (
+                                                <Box
+                                                    position="absolute"
+                                                    top="calc(100% + 4px)"
+                                                    left={0}
+                                                    right={0}
+                                                    zIndex={55}
+                                                    bg="white"
+                                                    border="1px solid"
+                                                    borderColor="gray.300"
+                                                    borderRadius="lg"
+                                                    boxShadow="xl"
+                                                    overflow="hidden"
+                                                >
+                                                    <Box maxH="210px" overflowY="auto">
+                                                        <Flex justify="space-between" align="center" px={3} py={1.5} bg="gray.50" borderBottom="1px solid" borderColor="gray.200">
+                                                            <Text fontSize="10px" fontWeight="bold" color="gray.600" textTransform="uppercase">
+                                                                Site Work Types ({siteMatches.length})
+                                                            </Text>
+                                                            <Text fontSize="10px" color="gray.500">
+                                                                {schedule?.site?.siteId || 'Site'}
+                                                            </Text>
+                                                        </Flex>
+                                                        {siteMatches.length > 0 ? siteMatches.map(wt => {
+                                                            const isSel = String(formData.scheduleType || '').toLowerCase() === wt.toLowerCase();
+                                                            return (
+                                                                <Flex
+                                                                    key={wt}
+                                                                    px={3}
+                                                                    py={2}
+                                                                    align="center"
+                                                                    justify="space-between"
+                                                                    cursor="pointer"
+                                                                    bg={isSel ? 'gray.100' : 'white'}
+                                                                    _hover={{ bg: 'gray.50' }}
+                                                                    borderBottom="1px solid"
+                                                                    borderColor="gray.100"
+                                                                    onMouseDown={(e) => {
+                                                                        e.preventDefault();
+                                                                        selectAssignWorkType(wt);
+                                                                    }}
+                                                                >
+                                                                    <HStack spacing={2} minW={0}>
+                                                                        <Text fontSize="xs" fontWeight={isSel ? '700' : '500'} color="gray.800" isTruncated>
+                                                                            {wt}
+                                                                        </Text>
+                                                                        {isMonthScheduleType(wt) && (
+                                                                            <Text fontSize="10px" color="gray.500" flexShrink={0}>
+                                                                                (End Date / Monthly)
+                                                                            </Text>
+                                                                        )}
+                                                                    </HStack>
+                                                                    {isSel && <Icon as={FaCheck} boxSize={3} color="gray.700" />}
+                                                                </Flex>
+                                                            );
+                                                        }) : (
+                                                            <Box px={3} py={2.5}>
+                                                                <Text fontSize="11px" color="gray.500">
+                                                                    {siteWorkTypeOptions.length === 0
+                                                                        ? 'No work types set on this site yet.'
+                                                                        : `No site work types matching "${scheduleTypeSearch}"`}
+                                                                </Text>
+                                                            </Box>
+                                                        )}
+                                                    </Box>
+
+                                                    {hasSiteId && (
+                                                        <Flex
+                                                            px={3}
+                                                            py={2.5}
+                                                            align="center"
+                                                            justify="space-between"
+                                                            gap={2}
+                                                            cursor="pointer"
+                                                            bg="gray.50"
+                                                            borderTop="1px solid"
+                                                            borderColor="gray.200"
+                                                            _hover={{ bg: 'gray.100' }}
+                                                            onMouseDown={(e) => {
+                                                                e.preventDefault();
+                                                                handleAssignCreateWorkType(typedNewSuggestion);
+                                                            }}
+                                                        >
+                                                            <HStack spacing={2} minW={0}>
+                                                                <Icon as={FaPlus} boxSize={3} color="gray.800" flexShrink={0} />
+                                                                <Text fontSize="xs" fontWeight="700" color="gray.900" isTruncated>
+                                                                    {typedNewSuggestion
+                                                                        ? `Create "${typedNewSuggestion}" in Site Master`
+                                                                        : 'Create New Type of Work for This Site'}
+                                                                </Text>
+                                                            </HStack>
+                                                            <Text fontSize="10px" color="gray.600" flexShrink={0}>Open Site Master</Text>
+                                                        </Flex>
+                                                    )}
+                                                </Box>
+                                            )}
+                                        </Box>
+                                    );
+                                })()}
                             </FormControl>
 
 
@@ -15298,7 +16725,7 @@ const ResourceAssignmentModal = ({ isOpen, onClose, schedule, schedules = [], em
                             </FormControl>
                         </SimpleGrid>
 
-                        {formData.scheduleType === 'MONTH' && (
+                        {isMonthScheduleType(formData.scheduleType) && (
                             <FormControl isDisabled={isCompleted} isRequired>
                                 <FormLabel fontWeight="black" fontSize="xs" color="blue.600" textTransform="uppercase" mb={3} letterSpacing="wider">
                                     <Icon as={FaCalendarAlt} mr={2} color="red.500" /> Contract End Date
@@ -15598,7 +17025,7 @@ const ResourceAssignmentModal = ({ isOpen, onClose, schedule, schedules = [], em
                         <Button variant="ghost" onClick={onClose} borderRadius="full" px={6}>Close</Button>
                         
                         <HStack spacing={3} flexWrap="wrap" justify="flex-end" flex={1}>
-                            {!isCompleted && schedule?.scheduleType === 'MONTH' && !isPaused && (
+                            {!isCompleted && isMonthScheduleType(schedule?.scheduleType) && !isPaused && (
                                 <>
                                     <Button 
                                         colorScheme="green" 
@@ -15623,7 +17050,7 @@ const ResourceAssignmentModal = ({ isOpen, onClose, schedule, schedules = [], em
                                     </Button>
                                 </>
                             )}
-                            {!isCompleted && schedule?.scheduleType === 'MONTH' && isPaused && (
+                            {!isCompleted && isMonthScheduleType(schedule?.scheduleType) && isPaused && (
                                 showResumeInput ? (
                                     <HStack bg="gray.50" p={2} borderRadius="xl" border="1px solid" borderColor="gray.200" flexWrap="wrap">
                                         <Input type="date" size="sm" value={resumeDate} onChange={e => setResumeDate(e.target.value)} borderRadius="md" bg="white" w="auto" />
@@ -15656,6 +17083,24 @@ const ResourceAssignmentModal = ({ isOpen, onClose, schedule, schedules = [], em
                                     _active={{ transform: 'translateY(0)' }}
                                     isLoading={isLoading} 
                                     onClick={() => {
+                                        if (formData.scheduleType && String(formData.scheduleType).includes(',')) {
+                                            toast({
+                                                title: 'Select Single Schedule Type',
+                                                description: 'Please select one Type of Work at a time (combined values are not allowed).',
+                                                status: 'warning',
+                                                duration: 3000
+                                            });
+                                            return;
+                                        }
+                                        if (isMonthScheduleType(formData.scheduleType) && !formData.endDate) {
+                                            toast({
+                                                title: 'Contract End Date Required',
+                                                description: 'Please select an End Date for Monthly work type.',
+                                                status: 'warning',
+                                                duration: 3000
+                                            });
+                                            return;
+                                        }
                                         const payload = {
                                             ...formData,
                                             vehicle: formData.vehicle || null,
@@ -18837,6 +20282,50 @@ const Services = () => {
             return 'vehicleMaster';
         }
     });
+    const [pendingSiteEditFromSchedule, setPendingSiteEditFromSchedule] = useState(null);
+    const [scheduleSiteReturnData, setScheduleSiteReturnData] = useState(null);
+
+    const switchAdminTabByKey = (key) => {
+        setActiveTabKey(key);
+        try {
+            localStorage.setItem(SERVICES_TAB_KEY, key);
+        } catch (e) {
+            console.error('Error saving active tab', e);
+        }
+    };
+
+    const handleOpenSiteForNewWorkType = ({ siteId, suggestedWorkType, source = 'form' }) => {
+        setPendingSiteEditFromSchedule({
+            siteId,
+            suggestedWorkType: suggestedWorkType || '',
+            source,
+            requestId: Date.now()
+        });
+        switchAdminTabByKey('siteMaster');
+    };
+
+    const handleSiteSavedFromSchedule = ({ siteId, workTypes = [], source }) => {
+        const resolvedSource = source || pendingSiteEditFromSchedule?.source || 'form';
+        setPendingSiteEditFromSchedule(null);
+        setScheduleSiteReturnData({ siteId, workTypes, source: resolvedSource, returnId: Date.now() });
+        switchAdminTabByKey('scheduleMaster');
+    };
+
+    const handleCancelReturnToSchedule = () => {
+        const returnSource = pendingSiteEditFromSchedule?.source || 'form';
+        const returnSiteId = pendingSiteEditFromSchedule?.siteId || '';
+        setPendingSiteEditFromSchedule(null);
+        if (returnSource === 'assignModal' && returnSiteId) {
+            setScheduleSiteReturnData({
+                siteId: returnSiteId,
+                workTypes: [],
+                cancelled: true,
+                source: 'assignModal',
+                returnId: Date.now()
+            });
+        }
+        switchAdminTabByKey('scheduleMaster');
+    };
 
     // Derive active index dynamically on render
     const matchingIndex = adminServiceTabs.findIndex(t => t.key === activeTabKey);
@@ -18845,12 +20334,7 @@ const Services = () => {
     const handleTabChange = (index) => {
         const selectedTab = adminServiceTabs[index];
         if (selectedTab) {
-            setActiveTabKey(selectedTab.key);
-            try {
-                localStorage.setItem(SERVICES_TAB_KEY, selectedTab.key);
-            } catch (e) {
-                console.error('Error saving active tab', e);
-            }
+            switchAdminTabByKey(selectedTab.key);
         }
     };
 
@@ -19030,7 +20514,20 @@ const Services = () => {
                                             <TabPanel key={t.key} p={0} w="full">
                                                 <ModulePermissionBar moduleGroupKey={t.groupKey} subModuleFilterKey={t.subFilter} />
                                                 <Box w="full" overflowX="auto">
-                                                    <t.Component />
+                                                    {t.key === 'siteMaster' ? (
+                                                        <SiteMasterForm
+                                                            pendingSiteEditFromSchedule={pendingSiteEditFromSchedule}
+                                                            onSiteSavedFromSchedule={handleSiteSavedFromSchedule}
+                                                            onCancelReturnToSchedule={handleCancelReturnToSchedule}
+                                                        />
+                                                    ) : t.key === 'scheduleMaster' ? (
+                                                        <ScheduleMasterForm
+                                                            onOpenSiteForWorkType={handleOpenSiteForNewWorkType}
+                                                            scheduleSiteReturnData={scheduleSiteReturnData}
+                                                        />
+                                                    ) : (
+                                                        <t.Component />
+                                                    )}
                                                 </Box>
                                             </TabPanel>
                                         ))}
